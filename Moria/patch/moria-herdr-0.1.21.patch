@@ -1,0 +1,2577 @@
+diff --git a/src/settings.rs b/src/settings.rs
+index 499147e..5e8221f 100644
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -412,6 +412,8 @@ pub struct Person {
+     /// A draggable scroll position thumb at a terminal pane's right edge.
+     #[serde(skip_serializing_if = "is_true")]
+     pub pane_scrollbars: bool,
++    /// The golden glint and typing sparks over terminals.
++    pub gold_fx: bool,
+     /// Minimum terminal text contrast ratio; 1 leaves program colors unchanged.
+     pub minimum_contrast: f32,
+     /// macOS Option sends Alt shortcuts, or follows the keyboard layout.
+@@ -492,6 +494,7 @@ impl Default for Person {
+             font_size: None,
+             font_weight: None,
+             font_weight_bold: None,
++            gold_fx: true,
+             font_ligatures: false,
+             terminal_rtl: false,
+             terminal_line_height: 1.0,
+@@ -547,6 +550,8 @@ pub struct Settings {
+     pub colors: BTreeMap<String, String>,
+     /// A draggable scroll position thumb at a terminal pane's right edge.
+     pub pane_scrollbars: bool,
++    /// The golden glint and typing sparks over terminals.
++    pub gold_fx: bool,
+     /// Space between a terminal's edge and its text, in px: [x, y].
+     pub terminal_padding: [f32; 2],
+     /// 0..1: below 1, what's behind a terminal shows through.
+@@ -600,6 +605,7 @@ impl Default for Settings {
+             dark: true,
+             colors: BTreeMap::new(),
+             pane_scrollbars: true,
++            gold_fx: true,
+             terminal_padding: [10.0, 6.0],
+             terminal_opacity: 1.0,
+             clipboard_write: true,
+@@ -646,6 +652,7 @@ impl Settings {
+             dark,
+             colors,
+             pane_scrollbars: person.pane_scrollbars,
++            gold_fx: person.gold_fx,
+             terminal_padding: look.terminal_padding.unwrap_or(d.terminal_padding),
+             terminal_opacity: look.terminal_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
+             sounds: person.sounds.clone(),
+diff --git a/src/terminal.rs b/src/terminal.rs
+index 68ff93d..7e490ad 100644
+--- a/src/terminal.rs
++++ b/src/terminal.rs
+@@ -2,6 +2,7 @@
+ //! with GPUI, keys and mouse encoded by libghostty-vt and sent back.
+ 
+ mod drag_paths;
++mod gold;
+ 
+ use crate::hc::{Core, Stream};
+ use crate::vt::{self, CursorShape, Rgb, Select, Vt};
+@@ -189,6 +190,8 @@ struct Grid {
+     painted: Vec<(Rc<Vec<vt::Cell>>, Vec<RowOp>, Option<usize>)>,
+     /// Font size, cell size, cell font, bold weight, loaded fonts, `font_ligatures`, and `terminal_rtl` used to draw.
+     painted_with: (u32, Size<Pixels>, Font, u16, u64, bool, bool),
++    /// The glint and sparks drawn over the grid.
++    gold: gold::Gold,
+ }
+ 
+ pub struct TerminalView {
+@@ -440,6 +443,7 @@ impl TerminalView {
+                 cursor_at: None,
+                 thumb: None,
+                 track: None,
++                gold: Default::default(),
+                 painted: Vec::new(),
+                 painted_with: (0, Size::default(), font(""), 0, 0, false, false),
+             })),
+@@ -462,9 +466,27 @@ impl TerminalView {
+             _reader: None,
+         };
+         view.connect(core, cx);
++        view.animate_gold(cx);
+         view
+     }
+ 
++    /// Draws again while a glint crosses this terminal or sparks are in the air.
++    fn animate_gold(&self, cx: &mut Context<Self>) {
++        cx.spawn(async move |this, cx| loop {
++            let wait = if crate::settings::get().gold_fx { gold::TICK } else { Duration::from_secs(1) };
++            cx.background_executor().timer(wait).await;
++            let alive = this.update(cx, |this, cx| {
++                if crate::settings::get().gold_fx && this.grid.borrow_mut().gold.wants_frame() {
++                    cx.notify();
++                }
++            });
++            if alive.is_err() {
++                break;
++            }
++        })
++        .detach();
++    }
++
+     /// Attaches to the same terminal on a (new) core connection.
+     pub fn reattach(&mut self, core: Arc<Core>, cx: &mut Context<Self>) {
+         if matches!(self.ended.as_deref(), Some("exited" | "killed" | "finished")) {
+@@ -1000,7 +1022,87 @@ impl TerminalView {
+     }
+ 
+     /// Ctrl+V: a remote image, clipboard text on Windows, or the key itself.
++    /// Keeps the clipboard's picture for its thumbnail.
++    fn note_shot(&mut self, cx: &mut Context<Self>) {
++        if let Some(path) = cx.read_from_clipboard().and_then(|item| image_file(&item)) {
++            self.grid.borrow_mut().gold.shots.pasted(path);
++        }
++    }
++
++    /// Window: whether this terminal runs Claude Code, where some keys differ.
++    pub fn set_claude(&mut self, claude: bool) {
++        self.grid.borrow_mut().vt.claude = claude;
++    }
++
++    pub fn is_claude(&self) -> bool {
++        self.grid.borrow().vt.claude
++    }
++
++    /// One thumbnail: a click opens it over the pane.
++    fn shot_thumb(id: (&'static str, usize), chip: u32, path: std::path::PathBuf, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
++        div()
++            .id(id)
++            .w(px(gold::shots::WIDE))
++            .relative()
++            .overflow_hidden()
++            .rounded_md()
++            .border_1()
++            .border_color(crate::settings::color("accent"))
++            .bg(crate::settings::color("popover"))
++            .cursor_pointer()
++            .occlude()
++            .child(img(path).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Contain))
++            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
++                this.grid.borrow_mut().gold.shots.zoom = Some(chip);
++                cx.stop_propagation();
++                cx.notify();
++            }))
++    }
++
++    /// The thumbnails in the chat and over the input, or one opened over the pane.
++    fn shot_previews(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
++        let grid = self.grid.borrow();
++        let shots = &grid.gold.shots;
++        if let Some(path) = shots.zoom.and_then(|chip| shots.path(chip)) {
++            return Some(
++                div()
++                    .id("shot-zoom")
++                    .absolute()
++                    .top_0()
++                    .left_0()
++                    .size_full()
++                    .bg(gpui::black().opacity(0.9))
++                    .cursor_pointer()
++                    .occlude()
++                    .child(img(path).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Contain))
++                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
++                        this.grid.borrow_mut().gold.shots.zoom = None;
++                        cx.stop_propagation();
++                        cx.notify();
++                    }))
++                    .into_any_element(),
++            );
++        }
++        let thumbs: Vec<_> = shots.chips.iter().filter_map(|&chip| Some((chip, shots.path(chip)?))).collect();
++        let beside: Vec<_> = shots.beside.iter().filter_map(|b| Some((b.chip, b.x, b.y, b.height, shots.path(b.chip)?))).collect();
++        if thumbs.is_empty() && beside.is_empty() {
++            return None;
++        }
++        let rise = shots.rise;
++        drop(grid);
++        let mut layer = div().absolute().top_0().left_0().size_full();
++        for (i, (chip, x, y, height, path)) in beside.into_iter().enumerate() {
++            layer = layer.child(Self::shot_thumb(("sent", i), chip, path, cx).absolute().left(px(x)).top(px(y)).h(px(height)));
++        }
++        let mut row = div().absolute().left_2().bottom(px(rise + 4.0)).flex().gap_2();
++        for (chip, path) in thumbs {
++            row = row.child(Self::shot_thumb(("shot", chip as usize), chip, path, cx).h(px(72.0)));
++        }
++        Some(layer.child(row).into_any_element())
++    }
++
+     pub fn paste_image(&mut self, cx: &mut Context<Self>) {
++        self.note_shot(cx);
+         if self.send_image(cx) {
+             return;
+         }
+@@ -1245,6 +1347,9 @@ impl TerminalView {
+         }
+         let bytes = key_bytes_with_alt_override(&mut self.grid.borrow_mut().vt, ev, force_alt);
+         if let Some(bytes) = bytes {
++            if !k.modifiers.control && !k.modifiers.alt && k.key_char.as_deref().is_some_and(|c| !c.chars().any(char::is_control)) {
++                self.grid.borrow_mut().gold.typed();
++            }
+             self.send(&bytes);
+             return true;
+         }
+@@ -1980,6 +2085,10 @@ fn paste_image_fallback(vt: &mut vt::Vt, text: Option<&str>) -> Option<Vec<u8>>
+     if cfg!(windows) && let Some(text) = text {
+         return Some(vt.paste_bytes(text));
+     }
++    // And no text means a picture: Claude Code on Windows takes it on Alt+V.
++    if cfg!(windows) {
++        return Some(b"\x1bv".to_vec());
++    }
+     let keystroke = Keystroke::parse("ctrl-v").ok()?;
+     key_bytes(vt, &KeyDownEvent { keystroke, is_held: false, prefer_character_input: false })
+ }
+@@ -2028,6 +2137,25 @@ fn key_bytes_with_alt_override(vt: &mut vt::Vt, ev: &KeyDownEvent, force_alt: bo
+     }
+     let k = &ev.keystroke;
+     let m = k.modifiers;
++    // Windows: a chord in Kitty's form can be lost on the way to the program
++    // (ConPTY, a reattached session), so Ctrl with a letter goes as the control
++    // byte it has always been. I and M stay apart from Tab and Enter.
++    #[cfg(windows)]
++    if m.control && !m.alt && !m.shift && !m.platform
++        && let &[letter @ b'a'..=b'z'] = k.key.as_bytes()
++        && !matches!(letter, b'i' | b'm')
++    {
++        return Some(vec![letter - b'a' + 1]);
++    }
++    // Shift+Backspace in Kitty's form is lost like the chords above: a Backspace.
++    #[cfg(windows)]
++    if k.key == "backspace" && m.shift && !m.control && !m.alt && !m.platform {
++        return Some(vec![0x7f]);
++    }
++    // Claude Code deletes the word ahead on Alt+D, and does not know Ctrl+Delete.
++    if vt.claude && m.control && !m.alt && !m.shift && !m.platform && k.key == "delete" {
++        return Some(b"\x1bd".to_vec());
++    }
+     // libghostty leaves these aliases to fixterms, but GPUI drops their
+     // control text. Legacy needs explicit aliases; negotiated modes keep the chord.
+     if !vt.win32.on && vt.kitty_keyboard_flags() == 0 && m.control && !m.alt && !m.platform && !m.function {
+@@ -3190,6 +3318,9 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
+             g.track = Some(lane);
+         }
+     }
++    if crate::settings::get().gold_fx {
++        grid.borrow_mut().gold.paint(&frame, bounds, origin, cell, metrics, focused, window, cx);
++    }
+ }
+ 
+ /// OS text input (AltGr, Pinyin, Japanese, Korean, dead keys) types here.
+@@ -3224,6 +3355,7 @@ impl EntityInputHandler for TerminalView {
+         // be a way around that (see `key_down`); with the terminal focused,
+         // input methods type into the program as usual.
+         if !self.find_field_focused(window, cx) {
++            self.grid.borrow_mut().gold.typed();
+             self.send(text.as_bytes());
+         }
+         cx.notify();
+@@ -3339,7 +3471,12 @@ impl Render for TerminalView {
+                 // `send:<text>` bindings from keys.json type into this terminal.
+                 match a.id().strip_prefix("send:") {
+                     Some(_) if this.find_field_focused(window, cx) => cx.stop_propagation(),
+-                    Some(text) => this.send(text.as_bytes()),
++                    Some(text) => {
++                        if text == "\x1bv" {
++                            this.note_shot(cx);
++                        }
++                        this.send(text.as_bytes())
++                    }
+                     None => cx.propagate(),
+                 }
+             }))
+@@ -3563,6 +3700,7 @@ impl Render for TerminalView {
+                         ),
+                 )
+             })
++            .children(self.shot_previews(cx))
+             .when_some(search_input, |d, input| {
+                 d.child(
+                     div()
+diff --git a/src/terminal/gold.rs b/src/terminal/gold.rs
+new file mode 100644
+index 0000000..6158c02
+--- /dev/null
++++ b/src/terminal/gold.rs
+@@ -0,0 +1,229 @@
++// Michael Susha aka Pirog, 2026
++//! Gold effects over a terminal: a soft diagonal glint that crosses gold text
++//! and the cursor, sparks where a typed character appears, and the company that
++//! walks on the text. All drawn over the finished grid, so the kept rows stay as
++//! they are. `"gold_fx": false` in settings.json turns them off.
++
++mod company;
++pub mod shots;
++
++use super::{CellMetrics, cell_color, cell_font, hsla, paint_cell_text};
++use crate::vt::{self, CursorShape, Rgb};
++use gpui::*;
++use std::sync::OnceLock;
++use std::time::{Duration, Instant};
++
++/// How often a view looks whether it needs another frame.
++pub const TICK: Duration = Duration::from_millis(33);
++
++/// A glint starts this often, and takes this long to cross the pane.
++const PERIOD: f32 = 2.0;
++const SWEEP: f32 = 0.9;
++/// Half the glint's width across the diagonal, px.
++const BAND: f32 = 110.0;
++/// A typed character has this long to show up and get its sparks.
++const ECHO: Duration = Duration::from_millis(400);
++const SPARKS: usize = 7;
++const GRAVITY: f32 = 130.0;
++
++const GLINT: Rgb = Rgb(255, 246, 214);
++const EMBER: [Rgb; 3] = [Rgb(255, 233, 168), Rgb(232, 195, 92), Rgb(212, 168, 58)];
++
++struct Spark {
++    /// From the grid's top left, px.
++    from: (f32, f32),
++    speed: (f32, f32),
++    born: Instant,
++    life: f32,
++    size: f32,
++    color: Rgb,
++}
++
++impl Spark {
++    fn age(&self, now: Instant) -> f32 {
++        now.saturating_duration_since(self.born).as_secs_f32()
++    }
++}
++
++/// Paints a cell's character again in another color, over the grid.
++fn relight(c: &vt::Cell, at: Point<Pixels>, cell: Size<Pixels>, color: Hsla, metrics: CellMetrics, window: &mut Window, cx: &mut App) {
++    if crate::sprites::is_sprite(&c.text) {
++        crate::sprites::paint(&c.text, Bounds::new(at, cell), color, window);
++        return;
++    }
++    let font = cell_font(c.bold, c.italic);
++    // Icons from the bundled font are fitted by their outlines: left as they are.
++    let text_system = window.text_system();
++    if super::fallback_icon(&c.text, &font, text_system).is_some() {
++        return;
++    }
++    let run = TextRun { len: c.text.len(), font, color, background_color: None, underline: None, strikethrough: None };
++    let line = text_system.shape_line(c.text.clone().into(), px(crate::settings::font_size()), &[run], None);
++    paint_cell_text(&line, at, metrics, window, cx);
++}
++
++/// Enough chance for sparks and wandering.
++#[derive(Default)]
++struct Rng(u32);
++
++impl Rng {
++    /// 0 to 1.
++    fn next(&mut self) -> f32 {
++        let mut x = if self.0 == 0 { 0x9E37_79B9 } else { self.0 };
++        x ^= x << 13;
++        x ^= x >> 17;
++        x ^= x << 5;
++        self.0 = x;
++        (x >> 8) as f32 / (1u32 << 24) as f32
++    }
++
++    /// 0 to n - 1.
++    fn below(&mut self, n: usize) -> usize {
++        ((self.next() * n as f32) as usize).min(n.saturating_sub(1))
++    }
++}
++
++#[derive(Default)]
++pub struct Gold {
++    typed: Option<Instant>,
++    cursor: Option<(u16, u16)>,
++    sparks: Vec<Spark>,
++    /// The last paint found something gold to glint.
++    lit: bool,
++    rng: Rng,
++    company: company::Company,
++    pub shots: shots::Shots,
++}
++
++/// One clock for every pane, so their glints run together.
++fn phase() -> f32 {
++    static EPOCH: OnceLock<Instant> = OnceLock::new();
++    EPOCH.get_or_init(Instant::now).elapsed().as_secs_f32() % PERIOD
++}
++
++fn is_gold(c: Rgb) -> bool {
++    let c = hsla(c);
++    (0.095..=0.15).contains(&c.h) && c.s > 0.45 && (0.28..=0.8).contains(&c.l)
++}
++
++impl Gold {
++    /// The person typed a printable character.
++    pub fn typed(&mut self) {
++        self.typed = Some(Instant::now());
++    }
++
++    /// Whether the view should draw again now.
++    pub fn wants_frame(&mut self) -> bool {
++        // One more frame after the last spark dies, to wipe it.
++        let had = !self.sparks.is_empty();
++        let now = Instant::now();
++        self.sparks.retain(|s| s.age(now) < s.life);
++        // The same for the glint: past SWEEP it is off the pane.
++        had || (self.lit && phase() < SWEEP + 0.1) || self.company.due()
++    }
++
++    fn burst(&mut self, from: (f32, f32)) {
++        let born = Instant::now();
++        for i in 0..SPARKS {
++            let spark = Spark {
++                from,
++                // Only downward, drifting a little: the letters stay readable.
++                speed: (self.rng.next() * 40.0 - 10.0, 8.0 + self.rng.next() * 30.0),
++                born,
++                life: 0.45 + self.rng.next() * 0.45,
++                size: 1.5 + self.rng.next() * 1.5,
++                color: EMBER[i % EMBER.len()],
++            };
++            self.sparks.push(spark);
++        }
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    pub(super) fn paint(&mut self, frame: &vt::Frame, bounds: Bounds<Pixels>, origin: Point<Pixels>, cell: Size<Pixels>, metrics: CellMetrics, focused: bool, window: &mut Window, cx: &mut App) {
++        let (cw, ch) = (f32::from(cell.width), f32::from(cell.height));
++        let at = |x: usize, y: usize| origin + point(cell.width * x as f32, cell.height * y as f32);
++
++        // The typed character is just left of where the cursor moved to.
++        if frame.cursor_cell != self.cursor {
++            if let (Some((x, y)), Some(_), Some(typed)) = (frame.cursor_cell, self.cursor, self.typed)
++                && typed.elapsed() < ECHO
++            {
++                // Born clear of the line, halo and all.
++                self.burst((cw * (x as f32 - 0.5).max(0.5), ch * (y as f32 + 1.0) + 5.0));
++                self.typed = None;
++            }
++            self.cursor = frame.cursor_cell;
++        }
++
++        let cursor_gold = frame.cursor.as_ref().filter(|c| is_gold(c.color));
++        self.lit = cursor_gold.is_some()
++            || frame.rows.iter().any(|row| row.iter().any(|c| (!c.text.trim().is_empty() && is_gold(c.fg)) || c.painted_bg().is_some_and(is_gold)));
++
++        let t = phase() / SWEEP;
++        if self.lit && t < 1.0 {
++            let total = f32::from(bounds.size.width) + f32::from(bounds.size.height);
++            let center = -BAND + (total + 2.0 * BAND) * t;
++            // 0 outside the glint, 1 at its middle.
++            let strength = |x: usize, y: usize| {
++                let p = at(x, y);
++                let d = f32::from(p.x - bounds.origin.x) + cw / 2.0 + f32::from(p.y - bounds.origin.y) + ch / 2.0 - center;
++                if d.abs() < BAND { 0.5 + 0.5 * (std::f32::consts::PI * d / BAND).cos() } else { 0.0 }
++            };
++            for (y, row) in frame.rows.iter().enumerate() {
++                for (x, c) in row.iter().enumerate() {
++                    let gold_bg = c.painted_bg().is_some_and(is_gold);
++                    let gold_fg = !c.text.trim().is_empty() && is_gold(c.fg);
++                    if !gold_bg && !gold_fg {
++                        continue;
++                    }
++                    let k = strength(x, y);
++                    if k < 0.02 {
++                        continue;
++                    }
++                    if gold_bg {
++                        window.paint_quad(fill(Bounds::new(at(x, y), cell), hsla(GLINT).opacity(k * 0.45)));
++                    }
++                    if gold_fg {
++                        relight(c, at(x, y), cell, hsla(GLINT).opacity(k * cell_color(c).a), metrics, window, cx);
++                    }
++                }
++            }
++            if let Some(cur) = cursor_gold {
++                let (x, y) = (cur.x as usize, cur.y as usize);
++                let k = strength(x, y);
++                let p = at(x, y);
++                let shape = match cur.shape {
++                    CursorShape::Bar => Bounds::new(p, size(px(2.0), cell.height)),
++                    CursorShape::Underline => Bounds::new(p + point(px(0.0), cell.height - px(2.0)), size(cell.width, px(2.0))),
++                    _ => Bounds::new(p, cell),
++                };
++                if focused && k > 0.02 {
++                    window.paint_quad(fill(shape, hsla(GLINT).opacity(k * 0.75)));
++                }
++            }
++        }
++
++        self.shots.scan(frame, bounds, origin, cell);
++
++        let company = crate::settings::get().theme == "moria" && self.company.on_stage(focused);
++        self.company.paint(company, frame, origin, cell, metrics, window, cx);
++
++        let now = Instant::now();
++        for s in &self.sparks {
++            let age = s.age(now);
++            if age >= s.life {
++                continue;
++            }
++            let x = s.from.0 + s.speed.0 * age;
++            let y = s.from.1 + s.speed.1 * age + GRAVITY * age * age / 2.0;
++            let fade = (1.0 - age / s.life).powf(1.5);
++            let middle = origin + point(px(x), px(y));
++            // A soft halo under a bright dot.
++            for (scale, alpha) in [(3.0, 0.18), (1.0, 1.0)] {
++                let w = s.size * scale;
++                let dot = Bounds::new(middle - point(px(w / 2.0), px(w / 2.0)), size(px(w), px(w)));
++                window.paint_quad(fill(dot, hsla(s.color).opacity(fade * alpha)).corner_radii(px(w / 2.0)));
++            }
++        }
++    }
++}
+diff --git a/src/terminal/gold/company.rs b/src/terminal/gold/company.rs
+new file mode 100644
+index 0000000..e59f236
+--- /dev/null
++++ b/src/terminal/gold/company.rs
+@@ -0,0 +1,1062 @@
++// Michael Susha aka Pirog, 2026
++//! The company from the Moria mod, living in the terminal: a wizard and four
++//! small travellers who come in from the top and make their way down over the
++//! text. Gravity always holds: they walk on letters, hop over words, drop from
++//! low ledges, rope down high ones and across gaps, give each other a hand up,
++//! and camp at the bottom. Others come out on their own (`antics`). Drawn on
++//! every pane in sight, in the `moria` theme.
++
++mod antics;
++mod gags;
++
++use super::{Rng, relight};
++use crate::terminal::CellMetrics;
++use crate::vt::{self, Rgb};
++use gpui::*;
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicU32, Ordering};
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++/// They move in steps, like the sprites they are.
++const STEP: Duration = Duration::from_millis(100);
++/// Every `ROUND` seconds they spend `AWAY` of them camping in the sidebar. The
++/// `moria-camp` mod keeps the same clock.
++const ROUND: u64 = 240;
++const AWAY: u64 = 60;
++/// How far the staff lights the letters, px.
++const LIGHT: f32 = 64.0;
++const GONE: u32 = u32::MAX;
++
++const SKIN: Rgb = Rgb(0xed, 0xbd, 0x94);
++const CLOAK: Rgb = Rgb(0x56, 0x92, 0x4a);
++const CLOAK_SHADE: Rgb = Rgb(0x3d, 0x6f, 0x38);
++const TROUSERS: Rgb = Rgb(0x8a, 0x5c, 0x34);
++const LAMP: Rgb = Rgb(0xff, 0xe9, 0xa8);
++const ROPE: Rgb = Rgb(0xb8, 0x93, 0x5a);
++
++/// Pixel art facing right, the feet on the last row; a letter is a color.
++struct Look {
++    stand: &'static [&'static str],
++    /// The legs of every other step, in place of the last two rows.
++    stride: [&'static str; 2],
++    ink: fn(u8) -> Option<Rgb>,
++}
++
++fn small_ink(c: u8, hair: Rgb, vest: Rgb) -> Option<Rgb> {
++    Some(match c {
++        b'H' => hair,
++        b'V' => vest,
++        b'F' => SKIN,
++        b'C' => CLOAK,
++        b'c' => CLOAK_SHADE,
++        b'P' => TROUSERS,
++        _ => return None,
++    })
++}
++
++/// The wizard leads.
++const LOOKS: [Look; 5] = [
++    Look {
++        stand: &[
++            "...H....S", "...H....S", "..HHH...S", "HHHHHHH.S", "..GGF...S", "..GWW...S", ".GGWWG..S",
++            ".GGWGGGFS", ".GDGGG..S", ".GDGGG..S", ".GDGGG..S", "GGDGGG..S", "GGDGGGG.S", "GGGGGGG.S",
++        ],
++        stride: ["GGDGGGG.S", ".GGGGG..S"],
++        ink: |c| {
++            Some(match c {
++                b'H' => Rgb(0x7f, 0x8a, 0xa3),
++                b'G' => Rgb(0xa3, 0xa8, 0xb2),
++                b'D' => Rgb(0x7f, 0x84, 0x8f),
++                b'W' => Rgb(0xf4, 0xf3, 0xec),
++                b'S' => Rgb(0xa1, 0x7a, 0x44),
++                b'F' => SKIN,
++                _ => return None,
++            })
++        },
++    },
++    Look {
++        stand: &[".HH..", ".HF..", "CCCC.", "cCRCF", "cCVC.", ".PP..", ".P.P.", ".F.F."],
++        stride: ["..PP.", "..FF."],
++        ink: |c| if c == b'R' { Some(Rgb(0xff, 0xd7, 0x5a)) } else { small_ink(c, Rgb(0x6e, 0x45, 0x26), Rgb(0x9a, 0x35, 0x30)) },
++    },
++    Look {
++        stand: &["..HH..", "..HF..", "KKCCC.", "KKCVCF", "NKCVC.", "..PP..", "..P.P.", "..F.F."],
++        stride: ["...PP.", "...FF."],
++        ink: |c| match c {
++            b'K' => Some(Rgb(0x94, 0x68, 0x3a)),
++            b'N' => Some(Rgb(0xbf, 0xc3, 0xcc)),
++            _ => small_ink(c, Rgb(0xd9, 0xa0, 0x4a), Rgb(0xdc, 0xcd, 0xa4)),
++        },
++    },
++    Look {
++        stand: &[".HH..", ".HF..", "CCCC.", "cCVCF", "cCVC.", ".PP..", ".P.P.", ".F.F."],
++        stride: ["..PP.", "..FF."],
++        ink: |c| small_ink(c, Rgb(0xb0, 0x7a, 0x3c), Rgb(0xdc, 0xb6, 0x40)),
++    },
++    Look {
++        stand: &[".HH..", ".HF..", "CSSC.", "cCVCF", "cCVC.", ".PP..", ".P.P.", ".F.F."],
++        stride: ["..PP.", "..FF."],
++        ink: |c| if c == b'S' { Some(Rgb(0x8f, 0xb4, 0xda)) } else { small_ink(c, Rgb(0x96, 0x64, 0x3a), Rgb(0x6f, 0x8f, 0xb0)) },
++    },
++];
++
++/// Steps it takes to duck out of sight.
++const DUCK: u32 = 10;
++
++// Poses of the small ones.
++const AIR: &[&str] = &["..HH..", "F.HF.F", "cCCCCC", "..CVC.", "..CVC.", "..PP..", ".P..P.", ".F..F."];
++const CLIMB: &[&str] = &["....F.", ".HH.C.", ".HF.C.", "CCCCC.", "cCVC..", "cCVC..", ".PPF..", ".F...."];
++const FIRE: [[&str; 6]; 2] = [
++    ["...Y...", "..YO...", "..OOY..", ".YORO..", ".ORRO..", "BBBBBBB"],
++    ["..Y....", "..OY...", ".YOO...", "..OROY.", ".ORRO..", "BBBBBBB"],
++];
++
++fn fire_ink(c: u8) -> Option<Rgb> {
++    Some(match c {
++        b'Y' => Rgb(0xff, 0xd7, 0x5a),
++        b'O' => Rgb(0xe0, 0x7b, 0x1a),
++        b'R' => Rgb(0xc8, 0x45, 0x2f),
++        b'B' => Rgb(0x6b, 0x4a, 0x2c),
++        _ => return None,
++    })
++}
++
++/// Which cells of the screen hold something.
++struct Terrain {
++    cols: i32,
++    rows: i32,
++    solid: Vec<bool>,
++    /// A horizontal line, walked at its middle.
++    rule: Vec<bool>,
++}
++
++impl Terrain {
++    fn new(frame: &vt::Frame) -> Self {
++        let rows = frame.rows.len();
++        let cols = frame.rows.first().map_or(0, |r| r.len());
++        let mut solid = vec![false; rows * cols];
++        let mut rule = vec![false; rows * cols];
++        for (y, row) in frame.rows.iter().enumerate() {
++            for (x, c) in row.iter().enumerate().take(cols) {
++                if c.text.trim().is_empty() && c.painted_bg().is_none() {
++                    continue;
++                }
++                solid[y * cols + x] = true;
++                rule[y * cols + x] = matches!(c.text.as_str(), "─" | "━" | "╌" | "┄" | "┈");
++                if c.wide && x + 1 < cols {
++                    solid[y * cols + x + 1] = true;
++                }
++            }
++        }
++        // Keep clear of the cursor: nobody stands in what is being typed.
++        if let Some((x, y)) = frame.cursor_cell {
++            let (x, y) = (x as usize, y as usize);
++            if y < rows {
++                for x in x.saturating_sub(2)..(x + 3).min(cols) {
++                    solid[y * cols + x] = true;
++                }
++            }
++        }
++        Self { cols: cols as i32, rows: rows as i32, solid, rule }
++    }
++
++    fn at(&self, x: i32, y: i32) -> Option<usize> {
++        ((0..self.cols).contains(&x) && (0..self.rows).contains(&y)).then(|| (y * self.cols + x) as usize)
++    }
++
++    fn solid(&self, x: i32, y: i32) -> bool {
++        self.at(x, y).is_some_and(|i| self.solid[i])
++    }
++
++    /// Blank, above the screen included.
++    fn free(&self, x: i32, y: i32) -> bool {
++        (0..self.cols).contains(&x) && y < self.rows && !self.solid(x, y)
++    }
++
++    /// Something to stand on: a letter, the gap between two words, or the floor.
++    fn ground(&self, x: i32, y: i32) -> bool {
++        let near = |a: i32, b: i32| self.solid(a, y) || self.solid(b, y);
++        y >= self.rows || self.solid(x, y) || (near(x - 1, x - 2) && near(x + 1, x + 2))
++    }
++
++    fn stands(&self, x: i32, y: i32) -> bool {
++        self.free(x, y) && self.ground(x, y + 1)
++    }
++
++    /// The row someone at (x, y) falls to.
++    fn landing(&self, x: i32, mut y: i32) -> i32 {
++        while !self.stands(x, y) && self.free(x, y + 1) {
++            y += 1;
++        }
++        y
++    }
++
++    /// The nearest blank row at or above (x, y).
++    fn above(&self, x: i32, y: i32) -> Option<i32> {
++        (0..=y.min(self.rows - 1)).rev().find(|&y| self.free(x, y))
++    }
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum How {
++    Walk,
++    Hop,
++    Rope,
++    Climb,
++}
++
++/// One movement to a cell, from wherever the walker is.
++#[derive(Clone, Copy)]
++struct Leg {
++    to: (f32, f32),
++    steps: u32,
++    /// How high it arcs, rows.
++    arc: f32,
++    how: How,
++    /// Steps spent throwing the rope first.
++    delay: u32,
++}
++
++impl Leg {
++    fn new(x: i32, y: i32, steps: u32, how: How) -> Self {
++        Self { to: (x as f32, y as f32), steps, arc: 0.0, how, delay: if how == How::Rope { 5 } else { 0 } }
++    }
++
++    fn arc(mut self, rows: f32) -> Self {
++        self.arc = rows;
++        self
++    }
++}
++
++#[derive(Clone, Copy)]
++enum Act {
++    /// Off the screen: steps until coming in, or `GONE`.
++    Away(u32),
++    Ready,
++    Moving { from: (f32, f32), leg: Leg, then: Option<Leg>, t: u32 },
++    Falling(f32),
++    Landing(u32),
++    /// Across first: waits on the far side to catch the next one.
++    Catching(u32),
++    Sitting,
++}
++
++#[derive(Clone, Copy)]
++struct Body {
++    /// Cells; y is the row the walker is in, standing on the row below.
++    x: f32,
++    y: f32,
++    left: bool,
++    act: Act,
++    /// How far along the wizard's trail this one is (unused by the wizard).
++    at: usize,
++    /// Rows fallen so far, and steps left lying where they landed.
++    fallen: f32,
++    down: u32,
++    /// Off on their own, and steps still climbing back into sight.
++    off: bool,
++    rising: u32,
++    /// Has just leapt a gap or climbed.
++    crossed: bool,
++}
++
++impl Body {
++    fn cell(&self) -> (i32, i32) {
++        (self.x.round() as i32, self.y.round() as i32)
++    }
++
++    fn go(&mut self, leg: Leg, then: Option<Leg>) {
++        if (leg.to.0 - self.x).abs() > 0.01 {
++            self.left = leg.to.0 < self.x;
++        }
++        self.crossed |= leg.how == How::Climb || (matches!(leg.how, How::Hop | How::Rope) && (leg.to.0 - self.x).abs() >= 2.0);
++        self.act = Act::Moving { from: (self.x, self.y), leg, then, t: 0 };
++    }
++}
++
++/// Where the wizard has been: the others walk the same way.
++#[derive(Clone, Copy)]
++struct Step {
++    x: f32,
++    y: f32,
++    left: bool,
++    act: Act,
++    /// Cells walked from the trail's start.
++    d: f32,
++}
++
++/// Cells each traveller keeps behind the one ahead, and when catching up.
++const APART: f32 = 2.5;
++const CLOSE: f32 = 1.2;
++
++struct Rope {
++    a: (f32, f32),
++    b: (f32, f32),
++    born: u32,
++    until: u32,
++}
++
++/// The way one cell on in `dir`: a leg, and the one after it. Leaps go no
++/// further than `reach` cells; 0 forbids leaping a gap.
++fn advance(ground: &Terrain, (x, y): (i32, i32), dir: i32, pace: u32, reach: i32) -> Option<(Leg, Option<Leg>)> {
++    let next = x + dir;
++    if !(0..ground.cols).contains(&next) {
++        return None;
++    }
++    let walk = Leg::new(next, y, pace, How::Walk);
++    let room = |far: i32| ground.stands(far + dir, y).then(|| Leg::new(far + dir, y, pace, How::Walk));
++    if ground.free(next, y) {
++        if ground.ground(next, y + 1) {
++            return Some((walk, None));
++        }
++        // An edge. A ledge at the same height further on can be reached.
++        if reach >= 2 {
++            for k in 2..=reach.min(9) {
++                let far = x + k * dir;
++                if !ground.free(far, y) {
++                    break;
++                }
++                if ground.ground(far, y + 1) {
++                    return Some(if k <= 3 {
++                        (Leg::new(far, y, 5, How::Hop).arc(1.0), room(far))
++                    } else {
++                        (Leg::new(far, y, 2 * k as u32, How::Rope), room(far))
++                    });
++                }
++            }
++        }
++        // Down: a short drop is jumped, a high one takes the rope.
++        let low = ground.landing(next, y);
++        let then = (low - y > 3).then(|| Leg::new(next, low, 2 * (low - y) as u32, How::Rope));
++        return Some((walk, then));
++    }
++    // Letters ahead: over them,
++    for k in 2..=reach.clamp(2, 4) {
++        let far = x + k * dir;
++        if ground.stands(far, y) && (0..=k).all(|j| ground.free(x + j * dir, y - 1)) {
++            return Some((Leg::new(far, y, 4 + k as u32, How::Hop).arc(1.3), room(far)));
++        }
++    }
++    // or onto them.
++    for up in 1..=3 {
++        if (1..=up).all(|u| ground.free(x, y - u)) && ground.stands(next, y - up) {
++            return Some(if up == 1 {
++                (Leg::new(next, y - 1, 5, How::Hop).arc(0.6), None)
++            } else {
++                (Leg::new(x, y - up, 4 * up as u32, How::Climb), Some(Leg::new(next, y - up, pace, How::Walk)))
++            });
++        }
++    }
++    None
++}
++
++/// The pane the company is in, and when it last drew there.
++static STAGE: Mutex<(u32, Option<Instant>)> = Mutex::new((0, None));
++
++#[derive(Default)]
++pub struct Company {
++    /// This pane's number, given on its first draw.
++    id: u32,
++    shown: bool,
++    last: Option<Instant>,
++    bodies: Vec<Body>,
++    clock: u32,
++    /// Which way the wizard is heading: -1 or 1.
++    heading: i32,
++    /// The column they come in by.
++    door: i32,
++    /// Times the wizard turned back since last getting lower.
++    turns: u32,
++    /// Cells the wizard has walked on at the bottom.
++    waited: u32,
++    /// The camp fire's cell and the steps left around it.
++    camp: Option<(f32, f32, u32)>,
++    camped: bool,
++    leaving: bool,
++    ropes: Vec<Rope>,
++    trail: Vec<Step>,
++    /// Steps with none of the company in sight.
++    unseen: u32,
++    /// Steps into ducking away to the sidebar.
++    ducking: u32,
++    antics: antics::Antics,
++    rng: Rng,
++}
++
++impl Company {
++    /// Whether the company is here: in the focused pane, or staying where it
++    /// was while no pane has the focus.
++    pub fn on_stage(&mut self, focused: bool) -> bool {
++        static PANES: AtomicU32 = AtomicU32::new(1);
++        if self.id == 0 {
++            self.id = PANES.fetch_add(1, Ordering::Relaxed);
++        }
++        let mut stage = STAGE.lock().unwrap_or_else(|e| e.into_inner());
++        let empty = stage.1.is_none_or(|drawn| drawn.elapsed() > Duration::from_millis(500));
++        let here = focused || empty || stage.0 == self.id;
++        if here {
++            *stage = (self.id, Some(Instant::now()));
++        }
++        here
++    }
++
++    /// Time for the next step.
++    pub fn due(&self) -> bool {
++        self.shown && self.last.is_none_or(|t| t.elapsed() >= STEP)
++    }
++
++    /// A new journey from the top.
++    fn set_out(&mut self, ground: &Terrain) {
++        self.rng.0 ^= SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.subsec_nanos()) | 1;
++        self.door = self.rng.below(ground.cols as usize) as i32;
++        for _ in 0..8 {
++            if ground.free(self.door, 0) {
++                break;
++            }
++            self.door = self.rng.below(ground.cols as usize) as i32;
++        }
++        self.heading = if self.rng.next() < 0.5 { -1 } else { 1 };
++        (self.turns, self.waited, self.camp, self.camped, self.leaving) = (0, 0, None, false, false);
++        self.ropes.clear();
++        self.trail.clear();
++        self.antics.clear();
++        self.bodies = (0..LOOKS.len())
++            .map(|i| Body { x: self.door as f32, y: -3.0, left: self.heading < 0, act: Act::Away(if i == 0 { 0 } else { GONE - 1 }), at: 0, fallen: 0.0, down: 0, off: false, rising: 0, crossed: false })
++            .collect();
++    }
++
++    /// Ties a rope for every rope leg, or keeps the one already there.
++    fn tie(&mut self, a: (f32, f32), leg: &Leg) {
++        if leg.how != How::Rope {
++            return;
++        }
++        let until = self.clock + leg.steps + leg.delay + 160;
++        match self.ropes.iter_mut().find(|r| r.a == a && r.b == leg.to) {
++            Some(rope) => rope.until = until,
++            None => self.ropes.push(Rope { a, b: leg.to, born: self.clock, until }),
++        }
++    }
++
++    fn send(&mut self, i: usize, (leg, then): (Leg, Option<Leg>)) {
++        self.tie((self.bodies[i].x, self.bodies[i].y), &leg);
++        if let Some(then) = &then {
++            self.tie(leg.to, then);
++        }
++        self.bodies[i].go(leg, then);
++    }
++
++    /// What the wizard does when free to choose.
++    fn lead(&mut self, ground: &Terrain) {
++        let body = self.bodies[0];
++        let at = body.cell();
++        if self.camp.is_some() {
++            self.bodies[0].act = Act::Sitting;
++            return;
++        }
++        if self.leaving {
++            let next = at.0 + self.heading;
++            if !(0..ground.cols).contains(&next) {
++                self.send(0, (Leg::new(next, at.1, 3, How::Walk), None));
++            } else if let Some(way) = advance(ground, at, self.heading, 3, 9) {
++                self.send(0, way);
++            } else {
++                self.heading = -self.heading;
++            }
++            return;
++        }
++        // The bottom, or a level walked end to end with no way down: walk on, so
++        // that the others have room to come in behind, then make camp.
++        let bottom = at.1 == ground.rows - 1 || self.turns >= 2;
++        if bottom && !self.camped {
++            let room = (APART * (LOOKS.len() - 1) as f32) as u32 + 1;
++            if self.waited == 0 {
++                self.heading = if at.0 < ground.cols / 2 { 1 } else { -1 };
++            }
++            if self.waited < room {
++                self.waited += 1;
++                match advance(ground, at, self.heading, 3, 0) {
++                    Some(way) => self.send(0, way),
++                    None => self.heading = -self.heading,
++                }
++            } else {
++                // The fire goes ahead of the wizard, or behind at the wall.
++                if !(3..ground.cols - 3).contains(&at.0) {
++                    self.heading = -self.heading;
++                }
++                self.camp = Some(((at.0 + 3 * self.heading) as f32, at.1 as f32, 120 + self.rng.below(80) as u32));
++                self.camped = true;
++                self.bodies[0].left = self.heading < 0;
++            }
++            return;
++        }
++        if bottom {
++            self.leaving = true;
++            return;
++        }
++        let reach = if self.rng.next() < 0.4 { 9 } else { 0 };
++        match advance(ground, at, self.heading, 3, reach) {
++            Some(way) => self.send(0, way),
++            None => {
++                self.heading = -self.heading;
++                self.turns += 1;
++                // Walled in after the camp: come in somewhere else.
++                if self.turns > 5 {
++                    self.set_out(ground);
++                }
++            }
++        }
++    }
++
++    /// Notes where the wizard is now.
++    fn record(&mut self) {
++        let wizard = self.bodies[0];
++        if matches!(wizard.act, Act::Away(n) if n != GONE) {
++            return;
++        }
++        let last = self.trail.last().copied();
++        let far = last.map_or(0.0, |s| (wizard.x - s.x).hypot(wizard.y - s.y));
++        if last.is_some() && far < 0.01 {
++            return;
++        }
++        let d = last.map_or(0.0, |s| s.d) + far;
++        self.trail.push(Step { x: wizard.x, y: wizard.y, left: wizard.left, act: wizard.act, d });
++        // Forget what everyone has walked already.
++        if self.trail.len() > 2000 {
++            let done = self.bodies[1..].iter().map(|b| b.at).min().unwrap_or(0);
++            self.trail.drain(..done);
++            for body in &mut self.bodies[1..] {
++                body.at -= done;
++            }
++        }
++    }
++
++    /// A traveller walks the wizard's trail, resting a few cells behind.
++    fn follow(&mut self, i: usize, ground: &Terrain) {
++        let mut body = self.bodies[i];
++        let Some(end) = self.trail.last().map(|s| s.d) else { return };
++        if body.off || matches!(body.act, Act::Away(GONE)) {
++            return;
++        }
++        if body.rising > 0 {
++            self.bodies[i].rising -= 1;
++            return;
++        }
++        // Still on their back.
++        if body.down > 0 {
++            self.bodies[i].down -= 1;
++            return;
++        }
++        let wizard = self.bodies[0].act;
++        let gone = matches!(wizard, Act::Away(GONE));
++        let gap = match wizard {
++            Act::Away(GONE) => 0.0,
++            Act::Catching(_) => CLOSE * i as f32,
++            _ => APART * i as f32,
++        };
++        if matches!(body.act, Act::Away(_)) {
++            if !gone && end < gap {
++                return;
++            }
++            let first = self.trail[0];
++            (body.at, body.x, body.y, body.act) = (0, first.x, first.y, Act::Ready);
++        }
++        let here = self.trail[body.at];
++        let behind = end - here.d;
++        // Stops only on something to stand on.
++        let rest = behind <= gap && ground.stands(here.x.round() as i32, here.y.round() as i32);
++        if !rest && body.at + 1 < self.trail.len() {
++            let pace = if behind > gap + 4.0 { 2 } else { 1 };
++            body.at = (body.at + pace).min(self.trail.len() - 1);
++            let step = self.trail[body.at];
++            if matches!(step.act, Act::Falling(_)) {
++                body.fallen += (step.y - body.y).max(0.0);
++            } else if body.fallen > 0.0 {
++                // A long way down ends flat.
++                if body.fallen >= 3.0 {
++                    body.down = 14 + self.rng.below(14) as u32;
++                }
++                body.fallen = 0.0;
++            }
++            (body.x, body.y, body.left, body.act) = (step.x, step.y, step.left, step.act);
++        } else if gone && body.at + 1 == self.trail.len() {
++            body.act = Act::Away(GONE);
++        } else if let Some((fire, ..)) = self.camp {
++            (body.left, body.act) = (fire < body.x, Act::Sitting);
++        } else {
++            body.act = Act::Ready;
++            // Now and then off on their own for a while.
++            if rest && self.antics.len() < antics::MOST && self.rng.next() < 1.0 / 90.0 {
++                body.off = true;
++                self.antics.send_off(i, body.x.round() as i32, body.y.round() as i32, body.left);
++            }
++        }
++        self.bodies[i] = body;
++    }
++
++    /// Back from an outing: up from behind the line, in their place on the trail.
++    fn rejoin(&mut self, i: usize, ground: &Terrain) {
++        let Some(end) = self.trail.last().map(|s| s.d) else { return };
++        let place = self.trail.iter().rposition(|s| s.d <= end - APART * i as f32 && ground.stands(s.x.round() as i32, s.y.round() as i32));
++        let at = place.unwrap_or(self.trail.len() - 1);
++        let step = self.trail[at];
++        let body = &mut self.bodies[i];
++        (body.off, body.at, body.x, body.y, body.act, body.rising) = (false, at, step.x, step.y, Act::Ready, 8);
++        (body.fallen, body.down) = (0.0, 0);
++    }
++
++    fn step(&mut self, ground: &Terrain) {
++        self.clock = self.clock.wrapping_add(1);
++        let clock = self.clock;
++        self.ropes.retain(|r| r.until > clock);
++        let away = SystemTime::now().duration_since(UNIX_EPOCH).is_ok_and(|t| t.as_secs() % ROUND < AWAY);
++        if self.bodies.is_empty() || self.bodies.iter().all(|b| matches!(b.act, Act::Away(GONE))) {
++            if away {
++                return;
++            }
++            self.set_out(ground);
++        }
++        // A duck cut short (nobody drew the pane for the rest of that minute) ends.
++        if !away {
++            self.ducking = 0;
++        }
++        // Time to go and sit in the sidebar: quickly behind the lines, so that
++        // nobody is in both places.
++        if away && self.bodies.iter().any(|b| !matches!(b.act, Act::Away(GONE))) {
++            self.ducking += 1;
++            (self.camp, self.unseen) = (None, 0);
++            if self.ducking >= DUCK {
++                self.ducking = 0;
++                for body in &mut self.bodies {
++                    (body.act, body.off) = (Act::Away(GONE), false);
++                }
++                self.antics.clear();
++            }
++            return;
++        }
++        if let Some((x, y, left)) = self.camp {
++            if left == 0 {
++                (self.camp, self.leaving) = (None, true);
++                for body in &mut self.bodies {
++                    if matches!(body.act, Act::Sitting) {
++                        body.act = Act::Ready;
++                    }
++                }
++            } else {
++                self.camp = Some((x, y, left - 1));
++            }
++        }
++        for i in 0..1 {
++            // Text landed on someone (output, scrolling): up on top of it.
++            let (x, y) = self.bodies[i].cell();
++            if !matches!(self.bodies[i].act, Act::Away(_)) && ground.solid(x, y) && !matches!(self.bodies[i].act, Act::Moving { .. } | Act::Falling(_)) {
++                match ground.above(x, y) {
++                    Some(y) => (self.bodies[i].y, self.bodies[i].act) = (y as f32, Act::Ready),
++                    None => self.bodies[i].act = Act::Away(0),
++                }
++            }
++            let mut body = self.bodies[i];
++            match body.act {
++                Act::Away(GONE) => {}
++                Act::Away(0) => {
++                    // All come in by the same door.
++                    let door = self.door.clamp(0, ground.cols - 1);
++                    (body.x, body.y, body.act) = (door as f32, -3.0, Act::Falling(0.3));
++                }
++                Act::Away(n) => body.act = Act::Away(n - 1),
++                Act::Ready => {
++                    let (x, y) = body.cell();
++                    if (0..ground.cols).contains(&x) && !ground.ground(x, y + 1) {
++                        (body.x, body.y, body.act) = (x as f32, y as f32, Act::Falling(0.15));
++                    } else {
++                        self.lead(ground);
++                        continue;
++                    }
++                }
++                Act::Moving { from, mut leg, then, t } => {
++                    if leg.delay > 0 {
++                        leg.delay -= 1;
++                        body.act = Act::Moving { from, leg, then, t };
++                    } else {
++                        let t = t + 1;
++                        let part = (t as f32 / leg.steps.max(1) as f32).min(1.0);
++                        body.x = from.0 + (leg.to.0 - from.0) * part;
++                        body.y = from.1 + (leg.to.1 - from.1) * part - leg.arc * 4.0 * part * (1.0 - part);
++                        body.act = Act::Moving { from, leg, then, t };
++                        if part >= 1.0 {
++                            (body.x, body.y) = leg.to;
++                            if i == 0 && leg.to.1 > from.1 {
++                                self.turns = 0;
++                            }
++                            match then {
++                                Some(next) => body.go(next, None),
++                                None if !(0..ground.cols).contains(&(leg.to.0 as i32)) => body.act = Act::Away(GONE),
++                                None => {
++                                    let next_comes = self.bodies.get(i + 1).is_some_and(|b| !b.off && !matches!(b.act, Act::Away(_)));
++                                    body.act = if body.crossed && next_comes { Act::Catching(60) } else { Act::Ready };
++                                    body.crossed = false;
++                                }
++                            }
++                        }
++                    }
++                }
++                Act::Falling(speed) => {
++                    let speed = (speed + 0.12).min(0.9);
++                    let (x, _) = body.cell();
++                    let (first, last) = (body.y.ceil() as i32, (body.y + speed).floor() as i32);
++                    match (first..=last).find(|&y| y >= 0 && ground.free(x, y) && ground.ground(x, y + 1)) {
++                        Some(y) => {
++                            (body.y, body.act) = (y as f32, Act::Landing(3));
++                            if i == 0 {
++                                self.turns = 0;
++                            }
++                        }
++                        None => (body.y, body.act) = ((body.y + speed).min((ground.rows - 1) as f32), Act::Falling(speed)),
++                    }
++                }
++                Act::Landing(n) => body.act = if n == 0 { Act::Ready } else { Act::Landing(n - 1) },
++                Act::Catching(n) => {
++                    let landed = self.bodies.get(1).is_none_or(|b| {
++                        body.left = b.x < body.x;
++                        let behind = self.trail.last().zip(self.trail.get(b.at)).map_or(0.0, |(end, here)| end.d - here.d);
++                        b.off || matches!(b.act, Act::Away(GONE)) || (!matches!(b.act, Act::Away(_)) && behind <= CLOSE + 0.5)
++                    });
++                    body.act = if n == 0 || landed { Act::Ready } else { Act::Catching(n - 1) };
++                }
++                Act::Sitting => {
++                    if self.camp.is_none() {
++                        body.act = Act::Ready;
++                    }
++                }
++            }
++            self.bodies[i] = body;
++            // Arrived on something: choose again at once.
++            let (x, y) = body.cell();
++            if matches!(body.act, Act::Ready) && ground.stands(x, y) {
++                self.lead(ground);
++            }
++        }
++        self.record();
++        for i in 1..self.bodies.len() {
++            self.follow(i, ground);
++        }
++        for i in self.antics.step(ground, &mut self.rng) {
++            self.rejoin(i, ground);
++        }
++        // Lost from sight, for whatever reason: in again.
++        let seen = self.antics.len() > 0 || self.bodies.iter().any(|b| !matches!(b.act, Act::Away(_)) && (0.0..ground.cols as f32).contains(&b.x) && b.y >= 0.0);
++        self.unseen = if seen || away { 0 } else { self.unseen + 1 };
++        if self.unseen > 50 {
++            self.unseen = 0;
++            self.set_out(ground);
++        }
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    pub(super) fn paint(&mut self, on: bool, frame: &vt::Frame, origin: Point<Pixels>, cell: Size<Pixels>, metrics: CellMetrics, window: &mut Window, cx: &mut App) {
++        self.shown = on;
++        if !on {
++            return;
++        }
++        let ground = Terrain::new(frame);
++        if ground.cols < 8 || ground.rows < 4 {
++            return;
++        }
++        // The pane was resized: start over.
++        if self.bodies.iter().any(|b| b.x > ground.cols as f32 || b.y > (ground.rows - 1) as f32) {
++            self.bodies.clear();
++        }
++        let now = Instant::now();
++        let steps = match self.last {
++            Some(last) => (now.duration_since(last).as_millis() / STEP.as_millis()).min(3),
++            None => 1,
++        };
++        for _ in 0..steps {
++            self.step(&ground);
++        }
++        if steps > 0 {
++            self.last = match self.last {
++                Some(last) if steps < 3 => Some(last + STEP * steps as u32),
++                _ => Some(now),
++            };
++        }
++        let pen = Pen::new(origin, cell, window.scale_factor());
++        for rope in &self.ropes {
++            pen.rope(rope, self.clock, window);
++        }
++        if let Some((x, y, _)) = self.camp {
++            let flame = &FIRE[(self.clock as usize / 3) % 2];
++            let (cx_, feet) = (pen.column(x), pen.feet(&ground, x, y));
++            glow(window, cx_, feet - pen.pixel * 3.0, pen.pixel * 12.0, fire_ink(b'O').map_or_else(Hsla::default, super::hsla).opacity(0.10));
++            pen.sprite(flame, fire_ink, cx_, feet, false, None, window);
++        }
++        self.antics.paint(&ground, &pen, self.clock, window);
++        // The wizard last, so he is in front.
++        let mut staff = None;
++        for i in (0..self.bodies.len()).rev() {
++            let body = self.bodies[i];
++            let look = &LOOKS[i];
++            if body.off || matches!(body.act, Act::Away(_)) {
++                continue;
++            }
++            let small = i > 0;
++            if self.ducking > 0 || body.rising > 0 {
++                let rows = if body.rising > 0 {
++                    look.stand.len().saturating_sub(body.rising as usize)
++                } else {
++                    look.stand.len() * (DUCK - self.ducking.min(DUCK)) as usize / DUCK as usize
++                };
++                if rows > 0 {
++                    let (middle, feet) = (pen.column(body.x), pen.feet(&ground, body.x, body.y));
++                    pen.sprite(&look.stand[..rows], look.ink, middle, feet, body.left, None, window);
++                }
++                continue;
++            }
++            if small && (body.down > 0 || matches!(body.act, Act::Falling(_))) {
++                let (middle, feet) = (pen.column(body.x), pen.feet(&ground, body.x, body.y));
++                if body.down > 0 {
++                    pen.lying(look, middle, feet, body.left, self.clock, window);
++                } else {
++                    // Head over heels.
++                    pen.spun(AIR, look.ink, middle, feet - pen.pixel * 4.0, self.clock / 2 + i as u32, window);
++                }
++                continue;
++            }
++            if small && body.down == 0 {
++                let (middle, feet) = (pen.column(body.x), pen.feet(&ground, body.x, body.y));
++                let turn = (self.clock / 90) as usize + i;
++                if matches!(body.act, Act::Sitting) {
++                    gags::ALL[gags::CAMP[turn % gags::CAMP.len()]].paint(look, &pen, middle, feet, body.left, self.clock % 90, self.clock + 7 * i as u32, window);
++                    continue;
++                }
++                if matches!(body.act, Act::Ready) && (self.clock / 50 + 7 * i as u32) % 5 == 0 {
++                    gags::ALL[gags::IDLE[turn % gags::IDLE.len()]].paint(look, &pen, middle, feet, body.left, self.clock % 50, self.clock, window);
++                    continue;
++                }
++            }
++            let pose = match body.act {
++                Act::Moving { leg, .. } if small && leg.how == How::Hop => AIR,
++                Act::Moving { leg, .. } if small && matches!(leg.how, How::Rope | How::Climb) && leg.delay == 0 => CLIMB,
++                _ => look.stand,
++            };
++            let walking = matches!(body.act, Act::Moving { leg, .. } if leg.how == How::Walk);
++            let legs = (walking && (self.clock as usize + i) % 2 == 1).then_some(&look.stride);
++            // Knees bent on landing; the wizard sits lower.
++            let low = match body.act {
++                Act::Landing(_) => 1.0,
++                Act::Sitting if !small => 4.0,
++                _ => 0.0,
++            };
++            let (middle, feet) = (pen.column(body.x), pen.feet(&ground, body.x, body.y));
++            pen.sprite(pose, look.ink, middle, feet + low * pen.pixel, body.left, legs, window);
++            // The lower rows of a crouch are behind what the walker is on.
++            if i == 0 {
++                let tip = middle + if body.left { -4.0 } else { 4.0 } * pen.pixel;
++                staff = Some((tip, feet + (low - 13.5) * pen.pixel));
++            }
++        }
++        if let Some(wizard) = self.bodies.first().filter(|b| self.ducking == 0 && matches!(b.act, Act::Sitting)) {
++            let side = if wizard.left { -1.0 } else { 1.0 };
++            let (middle, feet) = (pen.column(wizard.x), pen.feet(&ground, wizard.x, wizard.y));
++            for k in 0..2u32 {
++                let a = ((self.clock + k * 24) % 48) as f32 / 48.0;
++                let (cx_, cy_) = (middle + side * pen.pixel * (4.0 + a * 12.0), feet - pen.pixel * (7.0 + a * 8.0));
++                for d in 0..10 {
++                    let around = d as f32 * std::f32::consts::TAU / 10.0;
++                    let radius = 1.0 + a * 3.0;
++                    pen.dot(cx_ + around.cos() * radius * pen.pixel, cy_ + around.sin() * radius * 0.6 * pen.pixel, 0.7, Rgb(0xbf, 0xc3, 0xcc), 0.8 * (1.0 - a), window);
++                }
++            }
++        }
++        if let Some((x, y)) = staff {
++            for (reach, alpha) in [(5.0, 0.07), (3.0, 0.16), (1.0, 1.0)] {
++                glow(window, x, y, pen.pixel * reach, super::hsla(LAMP).opacity(alpha));
++            }
++            light(frame, x, y, origin, cell, metrics, window, cx);
++        }
++    }
++}
++
++/// The letters by the staff catch its light.
++#[allow(clippy::too_many_arguments)]
++fn light(frame: &vt::Frame, x: f32, y: f32, origin: Point<Pixels>, cell: Size<Pixels>, metrics: CellMetrics, window: &mut Window, cx: &mut App) {
++    let (ox, oy) = (f32::from(origin.x), f32::from(origin.y));
++    let (cw, ch) = (f32::from(cell.width), f32::from(cell.height));
++    let span = |from: f32, size: f32| ((from - LIGHT) / size).floor().max(0.0) as usize..((from + LIGHT) / size).ceil().max(0.0) as usize;
++    for row in span(y - oy, ch) {
++        let Some(cells) = frame.rows.get(row) else { break };
++        for column in span(x - ox, cw) {
++            let Some(c) = cells.get(column).filter(|c| !c.text.trim().is_empty()) else { continue };
++            let at = origin + point(cell.width * column as f32, cell.height * row as f32);
++            let d = (f32::from(at.x) + cw / 2.0 - x).hypot(f32::from(at.y) + ch / 2.0 - y);
++            if d < LIGHT {
++                relight(c, at, cell, super::hsla(LAMP).opacity(0.75 * (1.0 - d / LIGHT)), metrics, window, cx);
++            }
++        }
++    }
++}
++
++fn glow(window: &mut Window, x: f32, y: f32, side: f32, color: Hsla) {
++    let b = Bounds::new(point(px(x - side / 2.0), px(y - side / 2.0)), size(px(side), px(side)));
++    window.paint_quad(fill(b, color).corner_radii(px(side / 2.0)));
++}
++
++/// Cells to pixels.
++struct Pen {
++    origin: (f32, f32),
++    cell: (f32, f32),
++    scale: f32,
++    /// One sprite pixel: a small traveller is about a line tall.
++    pixel: f32,
++}
++
++impl Pen {
++    fn new(origin: Point<Pixels>, cell: Size<Pixels>, scale: f32) -> Self {
++        let cell = (f32::from(cell.width), f32::from(cell.height));
++        Self { origin: (f32::from(origin.x), f32::from(origin.y)), cell, scale, pixel: (cell.1 / 9.0 * scale).round().max(1.0) / scale }
++    }
++
++    fn column(&self, x: f32) -> f32 {
++        self.origin.0 + self.cell.0 * (x + 0.5)
++    }
++
++    /// Feet on the letters' tops, the middle of a line, or the floor.
++    fn feet(&self, ground: &Terrain, x: f32, y: f32) -> f32 {
++        let (column, below) = (x.round() as i32, y.round() as i32 + 1);
++        let lift = match ground.at(column, below) {
++            Some(i) if ground.rule[i] => self.cell.1 / 2.0,
++            Some(i) if ground.solid[i] => 3.0,
++            _ => 0.0,
++        };
++        self.origin.1 + self.cell.1 * (y + 1.0) + lift
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    fn sprite(&self, rows: &[&str], ink: impl Fn(u8) -> Option<Rgb>, middle: f32, feet: f32, left: bool, legs: Option<&[&'static str; 2]>, window: &mut Window) {
++        let snap = |v: f32| (v * self.scale).round() / self.scale;
++        let p = self.pixel;
++        let width = rows[0].len();
++        let (x0, y0) = (snap(middle - width as f32 * p / 2.0), snap(feet - rows.len() as f32 * p));
++        for (r, line) in rows.iter().enumerate() {
++            let line = match legs {
++                Some(legs) if r + 2 >= rows.len() => legs[r + 2 - rows.len()],
++                _ => line,
++            };
++            let y = y0 + r as f32 * p;
++            // Above the pane's top, or behind what the walker stands on.
++            if y < self.origin.1 {
++                continue;
++            }
++            if y + p > snap(feet) + 0.5 {
++                break;
++            }
++            for (i, c) in line.bytes().enumerate() {
++                if let Some(color) = ink(c) {
++                    let i = if left { width - 1 - i } else { i };
++                    let b = Bounds::new(point(px(x0 + i as f32 * p), px(y)), size(px(p), px(p)));
++                    window.paint_quad(fill(b, super::hsla(color)));
++                }
++            }
++        }
++    }
++
++    /// A sprite turned by quarters about its middle.
++    fn spun(&self, rows: &[&str], ink: fn(u8) -> Option<Rgb>, middle: f32, center: f32, turn: u32, window: &mut Window) {
++        let snap = |v: f32| (v * self.scale).round() / self.scale;
++        let p = self.pixel;
++        let (w, h) = (rows[0].len(), rows.len());
++        let (tw, th) = if turn % 2 == 1 { (h, w) } else { (w, h) };
++        let (x0, y0) = (snap(middle - tw as f32 * p / 2.0), snap(center - th as f32 * p / 2.0));
++        for (r, line) in rows.iter().enumerate() {
++            for (i, c) in line.bytes().enumerate() {
++                let Some(color) = ink(c) else { continue };
++                let (a, b) = match turn % 4 {
++                    0 => (i, r),
++                    1 => (h - 1 - r, i),
++                    2 => (w - 1 - i, h - 1 - r),
++                    _ => (r, w - 1 - i),
++                };
++                let y = y0 + b as f32 * p;
++                if y >= self.origin.1 {
++                    window.paint_quad(fill(Bounds::new(point(px(x0 + a as f32 * p), px(y)), size(px(p), px(p))), super::hsla(color)));
++                }
++            }
++        }
++    }
++
++    /// A speck, `size` sprite pixels across.
++    fn dot(&self, x: f32, y: f32, size: f32, color: Rgb, alpha: f32, window: &mut Window) {
++        let side = self.pixel * size;
++        if y >= self.origin.1 {
++            let b = Bounds::new(point(px(x - side / 2.0), px(y - side / 2.0)), gpui::size(px(side), px(side)));
++            window.paint_quad(fill(b, super::hsla(color).opacity(alpha)));
++        }
++    }
++
++    /// A small glyph drawn in specks, centred on (x, y).
++    #[allow(clippy::too_many_arguments)]
++    fn bits(&self, rows: &[&str], x: f32, y: f32, size: f32, color: Rgb, alpha: f32, window: &mut Window) {
++        let step = self.pixel * size;
++        for (r, line) in rows.iter().enumerate() {
++            for (i, c) in line.bytes().enumerate() {
++                if c == b'#' {
++                    let dx = (i as f32 - (line.len() - 1) as f32 / 2.0) * step;
++                    self.dot(x + dx, y + (r as f32 - (rows.len() - 1) as f32 / 2.0) * step, size, color, alpha, window);
++                }
++            }
++        }
++    }
++
++    /// Hanging from the ledge by the hands, legs swinging.
++    fn hanging(&self, look: &Look, middle: f32, feet: f32, t: u32, window: &mut Window) {
++        const HANG: [[&str; 8]; 2] = [
++            ["F.....F", "C.HH..C", "CCHFCCC", "..cVC..", "..cVC..", "..PP...", "..P.P..", ".F..F.."],
++            ["F.....F", "C.HH..C", "CCHFCCC", "..cVC..", "..cVC..", "...PP..", "..P.P..", "..F..F."],
++        ];
++        let p = self.pixel;
++        // Hands over the line's top, the rest below it.
++        let low = feet + 6.0 * p;
++        self.sprite(&HANG[(t / 5 % 2) as usize], look.ink, middle, low, false, None, window);
++    }
++
++    /// The leaf someone floats down under.
++    fn leaf(&self, middle: f32, bottom: f32, window: &mut Window) {
++        const LEAF: [&str; 4] = ["..ggggg..", "gggGgGggg", "g...G...g", "....G...."];
++        let ink = |c| match c {
++            b'g' => Some(Rgb(0x8f, 0xc4, 0x5a)),
++            b'G' => Some(Rgb(0x5c, 0x86, 0x36)),
++            _ => None,
++        };
++        self.sprite(&LEAF, ink, middle, bottom, false, None, window);
++    }
++
++    /// Flat out, with stars going round the head.
++    fn lying(&self, look: &Look, middle: f32, feet: f32, left: bool, clock: u32, window: &mut Window) {
++        let width = look.stand[0].len() as f32;
++        self.spun(look.stand, look.ink, middle, feet - width * self.pixel / 2.0, if left { 3 } else { 1 }, window);
++        let head = middle + if left { -3.0 } else { 3.0 } * self.pixel;
++        for k in 0..3 {
++            let turn = clock as f32 * 0.5 + k as f32 * 2.1;
++            let (x, y) = (head + turn.cos() * 4.0 * self.pixel, feet - 7.0 * self.pixel + turn.sin() * 1.5 * self.pixel);
++            glow(window, x, y, self.pixel * 1.5, super::hsla(LAMP));
++        }
++    }
++
++    /// A rope from hand to hand, paying out over its first steps.
++    fn rope(&self, rope: &Rope, clock: u32, window: &mut Window) {
++        let hand = |(x, y): (f32, f32)| (self.column(x), self.origin.1 + self.cell.1 * (y + 0.4));
++        let (a, b) = (hand(rope.a), hand(rope.b));
++        let out = (clock.wrapping_sub(rope.born) as f32 / 5.0).min(1.0);
++        let dots = ((b.0 - a.0).hypot(b.1 - a.1) / self.pixel * out).ceil() as i32;
++        let whole = ((b.0 - a.0).hypot(b.1 - a.1) / self.pixel).max(1.0);
++        for i in 0..=dots {
++            let part = (i as f32 / whole).min(1.0);
++            let (x, y) = (a.0 + (b.0 - a.0) * part, a.1 + (b.1 - a.1) * part);
++            if y < self.origin.1 {
++                continue;
++            }
++            let shade = if i % 3 == 0 { 0.6 } else { 0.9 };
++            let dot = Bounds::new(point(px(x - self.pixel / 2.0), px(y)), size(px(self.pixel * 0.8), px(self.pixel)));
++            window.paint_quad(fill(dot, super::hsla(ROPE).opacity(shade)));
++        }
++    }
++}
+diff --git a/src/terminal/gold/company/antics.rs b/src/terminal/gold/company/antics.rs
+new file mode 100644
+index 0000000..4ff1551
+--- /dev/null
++++ b/src/terminal/gold/company/antics.rs
+@@ -0,0 +1,269 @@
++// Michael Susha aka Pirog, 2026
++//! One of the four off on their own: they duck behind the line, turn up
++//! somewhere else to peek, stroll, get up to things, hang from a ledge or come
++//! down head over heels, and then go back to the wizard. Each turn has an end
++//! and each outing a few turns, so none can get stuck.
++
++use super::super::Rng;
++use super::{AIR, LOOKS, Pen, Terrain, gags};
++use gpui::Window;
++
++/// Away from the wizard at once.
++pub(super) const MOST: usize = 2;
++/// Things done before going back where they came from.
++const DEEDS: u32 = 5;
++
++#[derive(Clone, Copy, PartialEq)]
++enum Turn {
++    Peek,
++    Rise,
++    Walk,
++    Sink,
++    Gag,
++    Wheel,
++    Hang,
++    Fall,
++    Glide,
++    Lie,
++    Dazed,
++}
++
++struct Local {
++    look: usize,
++    x: f32,
++    y: f32,
++    left: bool,
++    turn: Turn,
++    /// Steps into this turn.
++    t: u32,
++    speed: f32,
++    /// The cell being walked to, how many more, and things done.
++    to: i32,
++    cells: u32,
++    deeds: u32,
++    gag: usize,
++    /// Still to duck out and turn up somewhere else.
++    leaving: bool,
++}
++
++#[derive(Default)]
++pub struct Antics {
++    out: Vec<Local>,
++}
++
++/// Somewhere to stand on letters, with headroom.
++fn spot(ground: &Terrain, rng: &mut Rng) -> Option<(i32, i32)> {
++    (0..80)
++        .map(|_| (rng.below(ground.cols as usize) as i32, 1 + rng.below(ground.rows as usize - 1) as i32))
++        .find(|&(x, y)| ground.stands(x, y) && ground.solid(x, y + 1) && ground.free(x, y - 1))
++}
++
++/// Where and how the one in `look` turns up.
++fn arrive(look: usize, ground: &Terrain, rng: &mut Rng) -> Option<Local> {
++    let roll = rng.next();
++    let (x, y, turn) = if roll > 0.72 {
++        let x = rng.below(ground.cols as usize) as i32;
++        let y = rng.below(ground.rows as usize / 2) as i32;
++        ground.free(x, y).then_some((x, y, if roll > 0.86 { Turn::Glide } else { Turn::Fall }))?
++    } else {
++        let (x, y) = spot(ground, rng)?;
++        let turn = match roll {
++            r if r < 0.18 => Turn::Peek,
++            // Only over blank cells.
++            r if r < 0.32 && ground.free(x, y + 2) => Turn::Hang,
++            _ => Turn::Rise,
++        };
++        (x, y, turn)
++    };
++    Some(Local { look, x: x as f32, y: y as f32, left: rng.next() < 0.5, turn, t: 0, speed: 0.0, to: x, cells: 6 + rng.below(20) as u32, deeds: 0, gag: 0, leaving: false })
++}
++
++impl Local {
++    fn begin(&mut self, turn: Turn) {
++        (self.turn, self.t, self.speed) = (turn, 0, 0.0);
++    }
++
++    fn act_out(&mut self, rng: &mut Rng) {
++        self.gag = rng.below(gags::ALL.len());
++        self.deeds += 1;
++        self.begin(Turn::Gag);
++    }
++
++    /// False once gone.
++    fn step(&mut self, ground: &Terrain, rng: &mut Rng) -> bool {
++        self.t += 1;
++        let (x, y) = (self.x.round() as i32, self.y.round() as i32);
++        if !matches!(self.turn, Turn::Fall | Turn::Glide) {
++            // Text landed on them.
++            if ground.solid(x, y) {
++                return false;
++            }
++            // Or left from under them.
++            if !ground.ground(x, y + 1) {
++                self.x = x as f32;
++                self.begin(Turn::Fall);
++            }
++        }
++        let side = if self.left { -1 } else { 1 };
++        match self.turn {
++            Turn::Peek => {
++                if self.t == 14 || self.t == 28 {
++                    self.left = !self.left;
++                }
++                return self.t < 46;
++            }
++            Turn::Rise if self.t >= 8 => {
++                if rng.next() < 0.5 {
++                    self.act_out(rng);
++                } else {
++                    self.begin(Turn::Walk);
++                }
++            }
++            Turn::Rise => {}
++            Turn::Sink => return self.t < 8,
++            Turn::Gag if self.t >= gags::ALL[self.gag].steps => self.begin(Turn::Walk),
++            Turn::Gag => {}
++            Turn::Hang if self.t >= 46 => self.begin(Turn::Rise),
++            Turn::Hang => {}
++            Turn::Walk | Turn::Wheel if (self.x - self.to as f32).abs() > 0.05 => {
++                let pace = if self.turn == Turn::Wheel { 0.45 } else { 0.34 };
++                self.x += (self.to as f32 - self.x).clamp(-pace, pace);
++            }
++            Turn::Wheel => {
++                self.x = self.to as f32;
++                self.begin(Turn::Walk);
++            }
++            Turn::Walk => {
++                self.x = self.to as f32;
++                if self.cells == 0 || self.deeds >= DEEDS {
++                    self.begin(Turn::Sink);
++                    return true;
++                }
++                self.cells -= 1;
++                let next = x + side;
++                let roll = rng.next();
++                // As far as a cartwheel could go.
++                let room = (1..=6).take_while(|k| ground.stands(x + k * side, y)).count() as i32;
++                if roll < 0.11 {
++                    self.act_out(rng);
++                } else if roll < 0.15 && room >= 3 {
++                    self.to = x + room * side;
++                    self.deeds += 1;
++                    self.begin(Turn::Wheel);
++                } else if roll < 0.17 && ground.stands(next, y) {
++                    // Trips over nothing.
++                    (self.x, self.to) = (next as f32, next);
++                    self.deeds += 1;
++                    self.begin(Turn::Lie);
++                } else if ground.stands(next, y) || (ground.free(next, y) && rng.next() < 0.5) {
++                    // Off an edge, now and then.
++                    self.to = next;
++                } else {
++                    self.left = !self.left;
++                }
++            }
++            Turn::Fall | Turn::Glide => {
++                let glide = self.turn == Turn::Glide;
++                self.speed = (self.speed + 0.1).min(if glide { 0.16 } else { 0.9 });
++                let next = self.y + self.speed;
++                match (self.y.ceil() as i32..=next.floor() as i32).find(|&row| row >= 0 && ground.free(x, row) && ground.ground(x, row + 1)) {
++                    Some(row) => {
++                        self.y = row as f32;
++                        self.begin(if glide { Turn::Walk } else { Turn::Lie });
++                        (self.x, self.to) = (x as f32, x);
++                    }
++                    None => self.y = next,
++                }
++            }
++            Turn::Lie if self.t >= 24 => self.begin(Turn::Dazed),
++            Turn::Lie => {}
++            Turn::Dazed if self.t >= 10 => {
++                self.to = x;
++                self.begin(Turn::Walk);
++            }
++            Turn::Dazed => {}
++        }
++        true
++    }
++}
++
++impl Antics {
++    pub(super) fn len(&self) -> usize {
++        self.out.len()
++    }
++
++    /// The one in `look` slips away from where they stand.
++    pub(super) fn send_off(&mut self, look: usize, x: i32, y: i32, left: bool) {
++        self.out.push(Local { look, x: x as f32, y: y as f32, left, turn: Turn::Sink, t: 0, speed: 0.0, to: x, cells: 0, deeds: 0, gag: 0, leaving: true });
++    }
++
++    /// Steps everyone out; gives back those who are done.
++    pub(super) fn step(&mut self, ground: &Terrain, rng: &mut Rng) -> Vec<usize> {
++        let mut back = Vec::new();
++        self.out.retain_mut(|local| {
++            if local.step(ground, rng) {
++                return true;
++            }
++            // Ducked out: now to turn up elsewhere.
++            if local.leaving
++                && let Some(next) = arrive(local.look, ground, rng)
++            {
++                *local = next;
++                return true;
++            }
++            back.push(local.look);
++            false
++        });
++        back
++    }
++
++    pub(super) fn clear(&mut self) {
++        self.out.clear();
++    }
++
++    pub(super) fn paint(&self, ground: &Terrain, pen: &Pen, clock: u32, window: &mut Window) {
++        for v in &self.out {
++            let look = &LOOKS[v.look];
++            let (middle, feet) = (pen.column(v.x), pen.feet(ground, v.x, v.y));
++            // The top rows only: the rest is behind the line.
++            let rows = |shown: u32| &look.stand[..(shown as usize).min(look.stand.len())];
++            let (pose, legs) = match v.turn {
++                Turn::Peek => (rows((v.t / 2).min(4).min((46 - v.t.min(46)) / 2)), None),
++                Turn::Rise => (rows(v.t), None),
++                Turn::Sink => (rows(8u32.saturating_sub(v.t)), None),
++                Turn::Walk => (look.stand, (clock % 2 == 1).then_some(&look.stride)),
++                Turn::Dazed => (gags::sat(), None),
++                Turn::Gag => {
++                    gags::ALL[v.gag].paint(look, pen, middle, feet, v.left, v.t, clock, window);
++                    continue;
++                }
++                Turn::Wheel => {
++                    let quarter = if v.left { 3 - v.t % 4 } else { v.t % 4 };
++                    pen.spun(AIR, look.ink, middle, feet - pen.pixel * 4.0, quarter, window);
++                    continue;
++                }
++                Turn::Hang => {
++                    pen.hanging(look, middle, feet, v.t, window);
++                    continue;
++                }
++                Turn::Fall => {
++                    pen.spun(AIR, look.ink, middle, feet - pen.pixel * 4.0, v.t / 2, window);
++                    continue;
++                }
++                Turn::Glide => {
++                    let sway = (v.t as f32 * 0.18).sin() * pen.pixel * 3.0;
++                    pen.sprite(AIR, look.ink, middle + sway, feet, v.left, None, window);
++                    pen.leaf(middle + sway, feet - pen.pixel * 8.0, window);
++                    continue;
++                }
++                Turn::Lie => {
++                    pen.lying(look, middle, feet, v.left, clock, window);
++                    continue;
++                }
++            };
++            if !pose.is_empty() {
++                pen.sprite(pose, look.ink, middle, feet, v.left, legs, window);
++            }
++        }
++    }
++}
+diff --git a/src/terminal/gold/company/gags.rs b/src/terminal/gold/company/gags.rs
+new file mode 100644
+index 0000000..b8f700a
+--- /dev/null
++++ b/src/terminal/gold/company/gags.rs
+@@ -0,0 +1,222 @@
++// Michael Susha aka Pirog, 2026
++//! What a small traveller gets up to when not walking: frames of pixel art, and
++//! the little things that fly off them. A new one is a new entry here.
++
++use super::{LAMP, Look, Pen, Rgb};
++use gpui::Window;
++
++type Art = &'static [&'static str];
++
++/// Props held in the frames.
++fn prop(c: u8) -> Option<Rgb> {
++    Some(match c {
++        b'w' => Rgb(0xa1, 0x7a, 0x44), // wood
++        b's' => Rgb(0xcf, 0xd6, 0xe4), // steel
++        b'a' => Rgb(0xd0, 0x44, 0x32), // apple
++        b'p' => Rgb(0xe8, 0xdc, 0xb8), // paper
++        b'o' => Rgb(0xe0, 0x7b, 0x1a), // ember in the pipe
++        _ => return None,
++    })
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum Extra {
++    None,
++    Smoke,
++    Crumbs,
++    Zzz,
++    Line,
++    Puff,
++    Notes,
++    Question,
++    Balls,
++}
++
++pub(super) struct Gag {
++    frames: &'static [Art],
++    /// Steps a frame stays, and how long the whole thing lasts.
++    hold: u32,
++    pub(super) steps: u32,
++    extra: Extra,
++    /// The first frame is off the ground, sprite pixels.
++    hop: f32,
++    /// Looks the other way on every frame change.
++    turns: bool,
++}
++
++const fn gag(frames: &'static [Art], hold: u32, steps: u32, extra: Extra) -> Gag {
++    Gag { frames, hold, steps, extra, hop: 0.0, turns: false }
++}
++
++const STAND: Art = &["...HH....", "...HF....", "..CCCC...", "..cCVCF..", "..cCVC...", "...PP....", "...P.P...", "...F.F..."];
++const SAT: Art = &["...HH....", "...HF....", "..CCCC...", "..cCVCF..", "..cCPPPP.", "....PPFF."];
++
++const WAVE: &[Art] = &[
++    &["...HH..F.", "...HF..C.", "..CCCCC..", "..cCVC...", "..cCVC...", "...PP....", "...P.P...", "...F.F..."],
++    &["...HH.F..", "...HF.C..", "..CCCCC..", "..cCVC...", "..cCVC...", "...PP....", "...P.P...", "...F.F..."],
++];
++const CHEER: &[Art] = &[
++    &["F..HH..F.", "C..HF..C.", ".CCCCCCC.", "..cCVC...", "..cCVC...", "...PP....", "..P...P..", "..F...F.."],
++    &["...HH....", "F..HF..F.", ".CCCCCCC.", "..cCVC...", "..cCVC...", "...PP....", "...PP....", "...FF...."],
++];
++const DANCE: &[Art] = &[
++    &["...HH..F.", "...HF..C.", "..CCCCC..", "F.CCVC...", "..cCVC...", "...PP....", "..P..PF..", "..F......"],
++    STAND,
++    &["F..HH....", "C..HF....", ".CCCCC...", "..cCVCCF.", "..cCVC...", "...PP....", ".FP..P...", "......F.."],
++    STAND,
++];
++const SMOKE: &[Art] = &[&["...HH....", "...HFww..", "..CCCCFo.", "..cCVC...", "..cCPPPP.", "....PPFF."]];
++const EAT: &[Art] = &[
++    &["...HH....", "...HFaa..", "..CCCCF..", "..cCVC...", "..cCPPPP.", "....PPFF."],
++    &["...HH....", "...HF....", "..CCCC...", "..cCVCFa.", "..cCPPPP.", "....PPFF."],
++];
++const SLEEP: &[Art] = &[
++    &["......HH.", ".PPCCCCHF", ".FPccccC."],
++    &["..cc..HH.", ".PPCCCCHF", ".FPccccC."],
++];
++const FISH: &[Art] = &[&["...HH...w", "...HF..w.", "..CCCCw..", "..cCVFw..", "..cCPPPP.", "....PPFF."]];
++const LOOK: &[Art] = &[&["...HHF...", "...HFC...", "..CCCC...", "..cCVC...", "..cCVC...", "...PP....", "...P.P...", "...F.F..."]];
++const SNEEZE: &[Art] = &[
++    STAND,
++    &["..HH.....", "..HF.....", "..CCCC...", "..cCVCF..", "..cCVC...", "...PP....", "...P.P...", "...F.F..."],
++    &["..HH.....", "..HF.....", "..CCCC...", "..cCVCF..", "..cCVC...", "...PP....", "...P.P...", "...F.F..."],
++    &["....HH...", "..CCHF...", "..cCCC...", "..cCVCF..", "..cCVC...", "...PP....", "...P.P...", "...F.F..."],
++    STAND,
++];
++const PUSHUPS: &[Art] = &[
++    &["......HH.", "..PPCCHF.", ".PP..C...", ".F...F..."],
++    &[".........", "......HH.", ".PPPCCHF.", ".F...FF.."],
++];
++const READ: &[Art] = &[
++    &["...HH....", "...HF....", "..CCCCpp.", "..cCVFpp.", "..cCPPPP.", "....PPFF."],
++    &["...HH....", "...HF...p", "..CCCCpp.", "..cCVFpp.", "..cCPPPP.", "....PPFF."],
++];
++const SWORD: &[Art] = &[
++    &["...HH...s", "...HF..s.", "..CCCCs..", "..cCVF...", "..cCVC...", "...PP....", "..P..P...", "..F..F..."],
++    &["...HH....", "...HF....", "..CCCC...", "..cCVCFss", "..cCVC...", "...PP....", "..P..P...", "..F..F..."],
++    &["...HH....", "...HF....", "..CCCC...", "..cCVCF..", "..cCVC.s.", "...PP...s", "..P..P...", "..F..F..."],
++];
++const FLUTE: &[Art] = &[
++    &["...HH....", "...HFwww.", "..CCCCF..", "..cCVC...", "..cCPPPP.", "....PPFF."],
++    &["...HH....", "...HFwww.", "..CCCC.F.", "..cCVC...", "..cCPPPP.", "....PPFF."],
++];
++const PONDER: &[Art] = &[&["...HH....", "...HF....", "..CCCF...", "..cCVC...", "..cCVC...", "...PP....", "...P.P...", "...F.F..."]];
++const BOW: &[Art] = &[STAND, &[".........", ".........", "...cCHH..", "..cCCHF..", "..cCVCF..", "...PP....", "...P.P...", "...F.F..."]];
++const JUGGLE: &[Art] = &[
++    &["...HH....", "...HF....", "..CCCC...", "F.cCVC.F.", ".CcCVCC..", "...PP....", "...P.P...", "...F.F..."],
++    &["...HH....", "...HF....", "F.CCCC...", ".CcCVC.F.", "..cCVCC..", "...PP....", "...P.P...", "...F.F..."],
++];
++
++pub(super) const ALL: [Gag; 16] = [
++    gag(WAVE, 3, 30, Extra::None),
++    Gag { hop: 2.0, ..gag(CHEER, 3, 30, Extra::None) },
++    gag(DANCE, 3, 60, Extra::None),
++    gag(SMOKE, 10, 90, Extra::Smoke),
++    gag(EAT, 6, 60, Extra::Crumbs),
++    gag(SLEEP, 8, 90, Extra::Zzz),
++    gag(FISH, 10, 110, Extra::Line),
++    Gag { turns: true, ..gag(LOOK, 10, 50, Extra::None) },
++    gag(SNEEZE, 4, 20, Extra::Puff),
++    gag(PUSHUPS, 4, 48, Extra::None),
++    gag(READ, 14, 80, Extra::None),
++    gag(SWORD, 3, 36, Extra::None),
++    gag(FLUTE, 8, 80, Extra::Notes),
++    gag(PONDER, 10, 40, Extra::Question),
++    gag(BOW, 6, 24, Extra::None),
++    gag(JUGGLE, 2, 70, Extra::Balls),
++];
++/// What is done around the fire: smoke, eat, sleep, play, read.
++pub(super) const CAMP: [usize; 5] = [3, 4, 5, 12, 10];
++/// And while waiting on the way: look about, wave, wonder.
++pub(super) const IDLE: [usize; 3] = [7, 0, 13];
++
++pub(super) fn sat() -> Art {
++    SAT
++}
++
++impl Gag {
++    #[allow(clippy::too_many_arguments)]
++    pub(super) fn paint(&self, look: &Look, pen: &Pen, middle: f32, feet: f32, left: bool, t: u32, clock: u32, window: &mut Window) {
++        let n = (t / self.hold) as usize % self.frames.len();
++        let art = self.frames[n];
++        let p = pen.pixel;
++        let left = left ^ (self.turns && (t / self.hold) % 2 == 1);
++        let feet = feet - if n == 0 { self.hop * p } else { 0.0 };
++        pen.sprite(art, |c| (look.ink)(c).or_else(|| prop(c)), middle, feet, left, None, window);
++        // A point of the art, in sprite pixels from its middle and feet.
++        let side = if left { -1.0 } else { 1.0 };
++        let at = |x: f32, y: f32| (middle + side * x * p, feet - y * p);
++        let age = |k: u32, span: u32| ((clock + k * span / 3) % span) as f32 / span as f32;
++        match self.extra {
++            Extra::None => {}
++            Extra::Smoke => {
++                for k in 0..3 {
++                    let a = age(k, 24);
++                    let (x, y) = at(3.5 + a * 3.0 + (a * 9.0).sin(), 5.0 + a * 9.0);
++                    pen.dot(x, y, 1.0 + a * 1.6, Rgb(0xbf, 0xc3, 0xcc), 0.75 * (1.0 - a), window);
++                }
++            }
++            Extra::Crumbs => {
++                if n == 0 {
++                    for k in 0..3 {
++                        let a = age(k, 9);
++                        let (x, y) = at(1.5 + k as f32, 3.5 - a * 3.5);
++                        pen.dot(x, y, 0.7, Rgb(0xdc, 0xcd, 0xa4), 1.0 - a, window);
++                    }
++                }
++            }
++            Extra::Zzz => {
++                for k in 0..3 {
++                    let a = age(k, 30);
++                    let (x, y) = at(3.0 + a * 4.0, 3.0 + a * 9.0);
++                    pen.bits(&["###", ".#.", "###"], x, y, 0.6 + a * 0.5, Rgb(0xa9, 0xc4, 0xe8), 1.0 - a, window);
++                }
++            }
++            Extra::Line => {
++                // From the rod's tip down past the ledge, with a catch now and then.
++                let (x, top) = at(4.0, 6.0);
++                let catch = t % 55 > 40;
++                let long = if catch { 10.0 - (t % 55 - 40) as f32 * 0.6 } else { 9.0 + (clock as f32 * 0.2).sin() };
++                for i in 0..long.max(1.0) as u32 {
++                    pen.dot(x, top + i as f32 * p, 0.45, Rgb(0xcf, 0xd6, 0xe4), 0.6, window);
++                }
++                let end = top + long.max(1.0) * p;
++                if catch {
++                    pen.bits(&["##.#", ".###", "##.#"], x, end, 0.8, LAMP, 1.0, window);
++                } else {
++                    pen.dot(x, end, 1.2, Rgb(0xd0, 0x44, 0x32), 1.0, window);
++                }
++            }
++            Extra::Puff => {
++                if n == 3 {
++                    for k in 0..6 {
++                        let a = (t % self.hold) as f32 / self.hold as f32;
++                        let (x, y) = at(3.0 + a * 4.0 + (k % 3) as f32, 5.0 + (k as f32 - 2.5) * a * 1.5);
++                        pen.dot(x, y, 0.9, Rgb(0xf4, 0xf3, 0xec), 0.9 - a * 0.5, window);
++                    }
++                }
++            }
++            Extra::Notes => {
++                for k in 0..3 {
++                    let a = age(k, 30);
++                    let (x, y) = at(4.0 + a * 4.0 + (a * 8.0 + k as f32).sin(), 5.0 + a * 9.0);
++                    let tone = [LAMP, Rgb(0x8f, 0xb4, 0xda), Rgb(0x8f, 0xd4, 0x86)][k as usize];
++                    pen.bits(&[".##", ".#.", "##."], x, y, 0.8, tone, 1.0 - a, window);
++                }
++            }
++            Extra::Question => {
++                if (clock / 6) % 3 != 0 {
++                    let (x, y) = at(0.0, 12.0);
++                    pen.bits(&["###", "..#", ".#.", "...", ".#."], x, y, 0.8, LAMP, 1.0, window);
++                }
++            }
++            Extra::Balls => {
++                for (k, tone) in [LAMP, Rgb(0xd0, 0x44, 0x32), Rgb(0x8f, 0xb4, 0xda)].into_iter().enumerate() {
++                    let turn = clock as f32 * 0.45 + k as f32 * 2.09;
++                    let (x, y) = at(turn.cos() * 4.0, 9.0 + turn.sin().abs() * 4.0);
++                    pen.dot(x, y, 1.3, tone, 1.0, window);
++                }
++            }
++        }
++    }
++}
+diff --git a/src/terminal/gold/shots.rs b/src/terminal/gold/shots.rs
+new file mode 100644
+index 0000000..b90e988
+--- /dev/null
++++ b/src/terminal/gold/shots.rs
+@@ -0,0 +1,141 @@
++// Michael Susha aka Pirog, 2026
++//! Thumbnails of pasted pictures: over the input of a chat while their
++//! `[Image #N]` chips stand there, and beside the chips under sent messages. A
++//! click opens one over the pane. Claude Code saves each paste as `N.png` in a
++//! folder of its session; the pane learns that folder from a paste made in it.
++
++use crate::vt;
++use gpui::{Bounds, Pixels, Point, Size};
++use std::collections::{BTreeMap, VecDeque};
++use std::path::PathBuf;
++use std::time::{Duration, Instant, SystemTime};
++
++/// How long a paste waits for its chip.
++const PATIENCE: Duration = Duration::from_secs(10);
++/// A thumbnail beside a sent message: its width, px, and most rows it takes.
++pub const WIDE: f32 = 112.0;
++const TALL: usize = 4;
++
++/// Beside a chip under a sent message, from the pane's top left, px.
++pub struct Beside {
++    pub chip: u32,
++    pub x: f32,
++    pub y: f32,
++    pub height: f32,
++}
++
++#[derive(Default)]
++pub struct Shots {
++    pasted: VecDeque<(Instant, PathBuf)>,
++    known: BTreeMap<u32, PathBuf>,
++    /// The chips in the input box now.
++    pub chips: Vec<u32>,
++    /// From the pane's bottom to the input box's top edge, px.
++    pub rise: f32,
++    pub zoom: Option<u32>,
++    pub beside: Vec<Beside>,
++    /// Where this pane's session keeps its pictures.
++    saved: Option<PathBuf>,
++}
++
++/// The chip numbers written in `text`.
++fn numbers(text: &str) -> impl Iterator<Item = u32> + '_ {
++    text.split("[Image #").skip(1).filter_map(|rest| rest.split_once(']')?.0.parse().ok())
++}
++
++fn row_text(row: &[vt::Cell]) -> String {
++    row.iter().map(|c| if c.text.is_empty() { " " } else { c.text.as_str() }).collect()
++}
++
++/// The folder Claude Code has just saved picture `chip` in.
++fn just_saved(chip: u32) -> Option<PathBuf> {
++    let name = format!("{chip}.png");
++    let inside = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
++    inside(std::env::temp_dir().join("claude"))
++        .flat_map(inside)
++        .filter_map(|session| {
++            let folder = session.join("images");
++            let at = std::fs::metadata(folder.join(&name)).and_then(|m| m.modified()).ok()?;
++            (SystemTime::now().duration_since(at).ok()? < PATIENCE * 2).then_some((at, folder))
++        })
++        .max_by_key(|(at, _)| *at)
++        .map(|(_, folder)| folder)
++}
++
++/// The chips between the rule above the cursor and a few rows down.
++fn in_input(frame: &vt::Frame) -> Option<(usize, Vec<u32>)> {
++    let (_, y) = frame.cursor_cell?;
++    let y = (y as usize).min(frame.rows.len().checked_sub(1)?);
++    let rule = (y.saturating_sub(30)..=y).rev().find(|&row| frame.rows[row].iter().filter(|c| c.text.as_str() == "─").count() >= 20)?;
++    let text: String = frame.rows[rule + 1..(y + 8).min(frame.rows.len()).max(rule + 1)].iter().map(|row| row_text(row)).collect();
++    let chips = numbers(&text).collect();
++    Some((rule, chips))
++}
++
++impl Shots {
++    pub fn pasted(&mut self, path: PathBuf) {
++        self.pasted.push_back((Instant::now(), path));
++    }
++
++    pub fn path(&self, chip: u32) -> Option<PathBuf> {
++        let saved = self.saved.as_ref().map(|dir| dir.join(format!("{chip}.png"))).filter(|p| p.is_file());
++        saved.or_else(|| self.known.get(&chip).cloned())
++    }
++
++    /// Places thumbnails beside the "⎿ [Image #N]" lines above row `end`, the
++    /// images of one message side by side, as tall as the blank rows allow.
++    fn place(&mut self, frame: &vt::Frame, end: usize, left: f32, top: f32, cell: (f32, f32)) {
++        self.beside.clear();
++        let attached = |row: usize| {
++            let text = row_text(&frame.rows[row]);
++            text.trim_start().starts_with('⎿').then(|| numbers(&text).next()).flatten()
++        };
++        let mut row = 0;
++        while row < end {
++            let mut chips = Vec::new();
++            let start = row;
++            while row < end && let Some(chip) = attached(row) {
++                chips.push(chip);
++                row += 1;
++            }
++            if chips.is_empty() {
++                row += 1;
++                continue;
++            }
++            chips.retain(|&chip| self.path(chip).is_some());
++            // Two cells past the longest of those lines.
++            let used = |r: &std::rc::Rc<Vec<vt::Cell>>| r.iter().rposition(|c| !c.text.trim().is_empty()).map_or(0, |i| i + 1);
++            let column = frame.rows[start..row].iter().map(used).max().unwrap_or(0) + 2;
++            let across = column + (chips.len() as f32 * (WIDE + 8.0) / cell.0).ceil() as usize;
++            let room = frame.rows[start..end]
++                .iter()
++                .enumerate()
++                .take(TALL)
++                .take_while(|(i, r)| start + i < row || r.iter().take(across).skip(column).all(|c| c.text.trim().is_empty()))
++                .count()
++                .max(1);
++            for (i, chip) in chips.into_iter().enumerate() {
++                let x = left + column as f32 * cell.0 + i as f32 * (WIDE + 8.0);
++                self.beside.push(Beside { chip, x, y: top + start as f32 * cell.1, height: room as f32 * cell.1 });
++            }
++        }
++    }
++
++    pub fn scan(&mut self, frame: &vt::Frame, bounds: Bounds<Pixels>, origin: Point<Pixels>, cell: Size<Pixels>) {
++        self.pasted.retain(|(at, _)| at.elapsed() < PATIENCE);
++        let input = in_input(frame);
++        let end = input.as_ref().map_or(frame.rows.len(), |(rule, _)| *rule);
++        let (rule, chips) = input.unwrap_or_default();
++        // A chip that was not there takes the oldest paste still waiting.
++        for chip in chips.iter().filter(|c| !self.chips.contains(c)) {
++            if let Some((_, path)) = self.pasted.pop_front() {
++                self.known.insert(*chip, path);
++                self.saved = just_saved(*chip).or(self.saved.take());
++            }
++        }
++        self.rise = f32::from(bounds.origin.y + bounds.size.height - origin.y - cell.height * rule as f32);
++        self.chips = chips;
++        let (left, top) = (f32::from(origin.x - bounds.origin.x), f32::from(origin.y - bounds.origin.y));
++        self.place(frame, end, left, top, (f32::from(cell.width), f32::from(cell.height)));
++    }
++}
+diff --git a/src/vt.rs b/src/vt.rs
+index 8230256..2e97957 100644
+--- a/src/vt.rs
++++ b/src/vt.rs
+@@ -573,6 +573,8 @@ pub struct Vt {
+     placements_cache: RefCell<Option<Vec<Placement>>>,
+     /// Whether the program wants win32 key events (Ghostty doesn't track it).
+     pub win32: crate::win32_keys::Win32Input,
++    /// Set by the window while Claude Code runs here.
++    pub claude: bool,
+ }
+ 
+ /// What of the cursor a frame shows: (on screen, x, y, visible, style).
+@@ -818,6 +820,7 @@ impl Vt {
+                 seen_with: (0, 0),
+                 placements_cache: RefCell::new(None),
+                 win32: Default::default(),
++                claude: false,
+             };
+             vt.apply_theme();
+             vt
+@@ -1560,11 +1563,20 @@ impl Vt {
+     }
+ 
+     pub fn kitty_keyboard_flags(&self) -> u8 {
++        if self.legacy_keys() {
++            return 0;
++        }
+         let mut flags = 0u8;
+         unsafe { ghostty_terminal_get(self.term, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &mut flags as *mut _ as *mut c_void) };
+         flags
+     }
+ 
++    /// Claude Code on Windows loses keys sent in Kitty's or xterm's extended
++    /// forms (Alt+P, Shift+Tab), so it gets the plain ones whatever it asked.
++    fn legacy_keys(&self) -> bool {
++        cfg!(windows) && self.claude
++    }
++
+     fn get_bool(&self, data: GhosttyTerminalData) -> bool {
+         let mut v = false;
+         unsafe { ghostty_terminal_get(self.term, data, &mut v as *mut _ as *mut c_void) };
+@@ -2024,6 +2036,11 @@ impl Vt {
+     pub fn encode_key_with_alt_override(&mut self, key: GhosttyKey, mods: GhosttyMods, consumed: GhosttyMods, text: Option<&str>, unshifted: Option<char>, _force_alt: bool) -> Vec<u8> {
+         unsafe {
+             ghostty_key_encoder_setopt_from_terminal(self.keys, self.term);
++            if self.legacy_keys() {
++                let (flags, other) = (0u8, false);
++                ghostty_key_encoder_setopt(self.keys, GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS, &flags as *const _ as *const c_void);
++                ghostty_key_encoder_setopt(self.keys, GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2, &other as *const _ as *const c_void);
++            }
+             #[cfg(target_os = "macos")]
+             {
+                 let option_as_alt = if _force_alt { gpui_macos::OptionAsAlt::Both } else { gpui_macos::option_as_alt() };
+diff --git a/src/window.rs b/src/window.rs
+index 6a83add..4dc20d9 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -8,6 +8,7 @@ use crate::hc::Core;
+ mod corners;
+ mod floats;
+ mod movable;
++mod nav;
+ mod pane_drag;
+ mod pane_size;
+ mod titlebar;
+@@ -480,6 +481,11 @@ pub struct AppWindow {
+     /// Mod copies by slot (block id, `<stack>#header`, or `overlay:<id>`).
+     copies: HashMap<String, Copy>,
+     overlays: Vec<Overlay>,
++    /// Moving about the window by keys, and the hook that hears them first.
++    nav: Option<nav::Nav>,
++    nav_keys: Option<gpui::Subscription>,
++    nav_presses: u64,
++    nav_flash: Option<std::time::Instant>,
+     toast_scroll: ScrollHandle,
+     folders: BTreeMap<String, Found>,
+     link_handlers: Rc<RefCell<crate::links::Handlers>>,
+@@ -617,6 +623,10 @@ impl AppWindow {
+             terms: HashMap::new(),
+             copies: HashMap::new(),
+             overlays: Vec::new(),
++            nav: None,
++            nav_keys: None,
++            nav_presses: 0,
++            nav_flash: None,
+             toast_scroll: ScrollHandle::new(),
+             folders: mods::scan(&BTreeMap::new()),
+             link_handlers: Rc::default(),
+@@ -6142,15 +6152,36 @@ fn paint(el: Div, bg: &Paint) -> Div {
+         Paint::Color(name) => el.bg(c(name)),
+         Paint::Gradient { gradient: [a, b], angle } => el.bg(linear_gradient(*angle, linear_color_stop(c(a), 0.), linear_color_stop(c(b), 1.))),
+         Paint::Image { image, fit } => {
+-            let fit = match fit {
++            let object = || match fit {
+                 Fit::Cover => ObjectFit::Cover,
+                 Fit::Contain => ObjectFit::Contain,
+             };
+-            el.child(img(mods::app_dir().join(image)).absolute().top_0().left_0().size_full().object_fit(fit))
++            let path = mods::app_dir().join(image);
++            let el = el.child(img(path.clone()).absolute().top_0().left_0().size_full().object_fit(object()));
++            glow_layers(el, &path, object)
+         }
+     }
+ }
+ 
++/// Pictures beside an image, `<name>.glow0.png` to `.glow3.png`, lie over it and
++/// breathe, each on its own clock.
++fn glow_layers(mut el: Div, image: &std::path::Path, fit: impl Fn() -> ObjectFit) -> Div {
++    // Seconds per breath, and where in it each starts.
++    const CLOCKS: [(f64, f64); 4] = [(9.0, 0.0), (9.0, 0.5), (15.0, 0.25), (7.0, 0.6)];
++    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |t| t.as_secs_f64());
++    for (i, (period, start)) in CLOCKS.into_iter().enumerate() {
++        let layer = image.with_extension(format!("glow{i}.png"));
++        if !layer.is_file() {
++            continue;
++        }
++        let wave = 0.5 - 0.5 * ((now / period + start).fract() * std::f64::consts::TAU).cos();
++        // In steps, like sprites.
++        let alpha = ((wave * 12.0).round() / 12.0) as f32;
++        el = el.child(img(layer).absolute().top_0().left_0().size_full().object_fit(fit()).opacity(alpha));
++    }
++    el
++}
++
+ fn shadow(el: Div, s: Option<&str>) -> Div {
+     match s {
+         Some("sm") => el.shadow_sm(),
+@@ -6162,6 +6193,22 @@ fn shadow(el: Div, s: Option<&str>) -> Div {
+ 
+ impl Render for AppWindow {
+     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++        for t in self.terms.values() {
++            let claude = self.model.agents.get(&t.address).and_then(|a| a.app.as_deref()) == Some("claude-code");
++            if t.view.read(cx).is_claude() != claude {
++                t.view.update(cx, |view, _| view.set_claude(claude));
++            }
++        }
++        if self.nav_keys.is_none() {
++            let me = cx.weak_entity();
++            let here = window.window_handle();
++            // Ahead of every binding: navigation's keys never reach a program.
++            self.nav_keys = Some(cx.intercept_keystrokes(move |ev, window, cx| {
++                if window.window_handle() == here && me.update(cx, |this, cx| this.nav_key(&ev.keystroke, window, cx)).unwrap_or(false) {
++                    cx.stop_propagation();
++                }
++            }));
++        }
+         crate::bench::count(&crate::bench::WINDOW);
+         let _timed = crate::bench::timed(&crate::bench::WINDOW_US);
+         crate::bench::frame_start();
+@@ -6274,7 +6321,10 @@ impl Render for AppWindow {
+                     }
+                 }
+             }))
+-            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| this.pointer = ev.position))
++            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
++                this.pointer = ev.position;
++                this.nav_end(cx);
++            }))
+             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                 this.drag_window(ev, window);
+                 if this.drag.is_none() {
+@@ -6295,6 +6345,7 @@ impl Render for AppWindow {
+                 this.finish_divider_drag(window, cx);
+             }))
+             .child(tree)
++            .children(self.nav_outline(window))
+             .children(overlays)
+             .children(tracker)
+             .children(win_tracker)
+diff --git a/src/window/nav.rs b/src/window/nav.rs
+new file mode 100644
+index 0000000..b81db33
+--- /dev/null
++++ b/src/window/nav.rs
+@@ -0,0 +1,169 @@
++// Michael Susha aka Pirog, 2026
++//! Keys to move about the window. Ctrl+PgUp/PgDn walk its parts, the chosen one
++//! outlined; arrows move inside it; Tab, Enter or → goes in; ← comes back out.
++//! Any other key, a click or 20 quiet seconds end it and go back to the chat,
++//! which is framed for a moment.
++
++use super::*;
++use std::time::{Duration, Instant};
++
++/// Left alone this long, the keys go back to the chat.
++const IDLE: Duration = Duration::from_secs(20);
++/// How long the frame round the chat takes to fade, s.
++const FADE: f32 = 1.2;
++
++/// The layout's blocks it walks between.
++const PARTS: [&str; 3] = ["main", "spaces", "agents"];
++const SPACES: usize = 1;
++const AGENTS: usize = 2;
++
++pub(super) struct Nav {
++    part: usize,
++    /// Still choosing the part: it wears the outline.
++    choosing: bool,
++    /// Agents gone into, outermost first.
++    into: Vec<String>,
++}
++
++impl AppWindow {
++    /// Takes the key if it is navigation's.
++    pub(super) fn nav_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
++        // A dialog or a menu has the keys.
++        if !self.overlays.is_empty() {
++            self.nav_end(cx);
++            return false;
++        }
++        let m = key.modifiers;
++        if m.control && !m.alt && !m.shift && !m.platform && matches!(key.key.as_str(), "pageup" | "pagedown") {
++            let step = if key.key == "pagedown" { 1 } else { PARTS.len() - 1 };
++            let from = self.nav.as_ref().map_or(0, |n| n.part);
++            self.nav = Some(Nav { part: (from + step) % PARTS.len(), choosing: true, into: Vec::new() });
++            self.nav_wait(cx);
++            cx.notify();
++            return true;
++        }
++        if self.nav.is_none() {
++            return false;
++        }
++        cx.notify();
++        self.nav_wait(cx);
++        let plain = !(m.control || m.alt || m.shift || m.platform);
++        match key.key.as_str() {
++            "up" if plain => self.nav_move(false, window, cx),
++            "down" if plain => self.nav_move(true, window, cx),
++            "tab" | "right" | "enter" if plain => self.nav_in(window, cx),
++            "left" if plain => self.nav_out(window, cx),
++            "escape" if plain => self.nav_end(cx),
++            _ => {
++                self.nav_end(cx);
++                return false;
++            }
++        }
++        true
++    }
++
++    fn nav_wait(&mut self, cx: &mut Context<Self>) {
++        self.nav_presses += 1;
++        let press = self.nav_presses;
++        cx.spawn(async move |this, cx| {
++            cx.background_executor().timer(IDLE).await;
++            this.update(cx, |this, cx| {
++                if this.nav_presses == press {
++                    this.nav_end(cx);
++                }
++            })
++            .ok();
++        })
++        .detach();
++    }
++
++    /// Back to the chat.
++    pub(super) fn nav_end(&mut self, cx: &mut Context<Self>) {
++        if self.nav.take().is_some() {
++            self.nav_flash = Some(Instant::now());
++            cx.notify();
++        }
++    }
++
++    /// The terminals an agent started, oldest first.
++    fn sub_agents(&self, parent: &str) -> Vec<String> {
++        let mut kids: Vec<String> = self.live.iter().filter(|(_, r)| r["parent"].as_str() == Some(parent)).map(|(a, _)| a.clone()).collect();
++        kids.sort_by_key(|a| (a.len(), a.clone()));
++        kids
++    }
++
++    /// Shows `addr`, in its own pane or in `home`'s.
++    fn nav_show(&mut self, addr: &str, home: &str, window: &mut Window, cx: &mut Context<Self>) {
++        let pane = self.model.pane_of(home);
++        self.agent = Some(addr.to_owned());
++        self.run("terminal.show", json!({ "terminal": addr, "pane": pane }), window, cx);
++    }
++
++    fn nav_move(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
++        let Some(nav) = &self.nav else { return };
++        match (nav.part, nav.into.last().cloned()) {
++            (SPACES, _) => self.run(if down { "space.next" } else { "space.prev" }, json!({}), window, cx),
++            (AGENTS, None) => self.run(if down { "agent.next" } else { "agent.prev" }, json!({}), window, cx),
++            (AGENTS, Some(parent)) => {
++                let kids = self.sub_agents(&parent);
++                if kids.is_empty() {
++                    return;
++                }
++                let now = self.agent.as_ref().and_then(|a| kids.iter().position(|k| k == a)).unwrap_or(0);
++                let next = (now + if down { 1 } else { kids.len() - 1 }) % kids.len();
++                self.nav_show(&kids[next], &parent, window, cx);
++            }
++            _ => self.run("pane.go", json!({ "direction": if down { "down" } else { "up" } }), window, cx),
++        }
++    }
++
++    fn nav_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
++        let Some(nav) = &mut self.nav else { return };
++        match nav.part {
++            SPACES | AGENTS if nav.choosing => nav.choosing = false,
++            AGENTS => {
++                let current = self.agent.clone().or_else(|| self.shown_agent());
++                let kids = current.as_deref().map(|a| self.sub_agents(a)).unwrap_or_default();
++                match (current, kids.first()) {
++                    (Some(parent), Some(first)) => {
++                        if let Some(nav) = &mut self.nav {
++                            nav.into.push(parent.clone());
++                        }
++                        self.nav_show(first, &parent, window, cx);
++                    }
++                    // Nothing further in: to the terminal.
++                    _ => self.nav_end(cx),
++                }
++            }
++            _ => self.nav_end(cx),
++        }
++    }
++
++    fn nav_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
++        let Some(nav) = &mut self.nav else { return };
++        match nav.into.pop() {
++            Some(parent) => self.nav_show(&parent, &parent, window, cx),
++            None if !nav.choosing => nav.choosing = true,
++            None => self.nav_end(cx),
++        }
++    }
++
++    /// The frame round the part the keys are in; round the chat, fading, as
++    /// they come back to it.
++    pub(super) fn nav_outline(&mut self, window: &mut Window) -> Option<Div> {
++        let (part, alpha) = match &self.nav {
++            Some(nav) => (nav.part, if nav.choosing { 1.0 } else { 0.5 }),
++            None => {
++                let left = 1.0 - self.nav_flash?.elapsed().as_secs_f32() / FADE;
++                if left <= 0.0 {
++                    self.nav_flash = None;
++                    return None;
++                }
++                window.request_animation_frame();
++                (0, left)
++            }
++        };
++        let b = *self.bounds.borrow().get(PARTS[part])?;
++        Some(div().absolute().left(b.origin.x).top(b.origin.y).w(b.size.width).h(b.size.height).border_2().border_color(c("accent").opacity(alpha)).rounded_md())
++    }
++}

@@ -1,0 +1,9 @@
+# HerdrMods
+
+My mods for [Herdr](https://github.com/herdrdev/herdr-app), one folder each. These are unofficial and not affiliated with the Herdr project.
+
+| Mod | What it is |
+| --- | --- |
+| [Moria](Moria/) | A dark dwarven hall: gold runes, a living backdrop, a wizard and four travellers walking over your terminal |
+
+Each folder has its own README and license. Mods can run programs and read files, so read the code before you install it.

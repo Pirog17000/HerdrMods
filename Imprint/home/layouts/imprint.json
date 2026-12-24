@@ -216,7 +216,7 @@
           "id": "sidebar-top",
           "type": "block",
           "content": {
-            "mod": "sheet-side",
+            "mod": "imprint-side",
             "props": {
               "part": "top"
             }
@@ -244,7 +244,7 @@
               "id": "spaces",
               "type": "block",
               "content": {
-                "mod": "sheet-side",
+                "mod": "imprint-side",
                 "props": {
                   "part": "spaces"
                 }
@@ -258,7 +258,7 @@
               "id": "agents",
               "type": "block",
               "content": {
-                "mod": "sheet-side",
+                "mod": "imprint-side",
                 "props": {
                   "part": "agents"
                 }
@@ -280,7 +280,7 @@
           "id": "sidebar-footer",
           "type": "block",
           "content": {
-            "mod": "sheet-side",
+            "mod": "imprint-side",
             "props": {
               "part": "foot"
             }
@@ -337,7 +337,7 @@
                     "pane": {
                       "header": {
                         "content": {
-                          "mod": "sheet-pane"
+                          "mod": "imprint-pane"
                         },
                         "height": 32,
                         "program_background": true

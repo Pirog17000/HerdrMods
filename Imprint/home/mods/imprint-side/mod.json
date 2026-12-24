@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Imprint side",
+  "cloned_from": {
+    "name": "sheet-side",
+    "version": "0.1.21"
+  }
+}

@@ -2543,7 +2543,7 @@ index 0000000..1c826db
 +}
 diff --git a/src/terminal/gold/decode.rs b/src/terminal/gold/decode.rs
 new file mode 100644
-index 0000000..2523944
+index 0000000..b52f7c3
 --- /dev/null
 +++ b/src/terminal/gold/decode.rs
 @@ -0,0 +1,157 @@
@@ -2558,12 +2558,12 @@ index 0000000..2523944
 +use std::time::{Duration, Instant};
 +
 +/// Cells a second the front crosses a line at.
-+const SPEED: f32 = 168.0;
++const SPEED: f32 = 100.0;
 +/// Cells of noise behind the front.
 +const TAIL: usize = 9;
 +/// Seconds between the starts of lines that arrive together, and the most of it.
-+const STEP: f32 = 0.075;
-+const LAG: f32 = 0.9;
++const STEP: f32 = 0.12;
++const LAG: f32 = 1.4;
 +/// More new lines than this at once, and most of the screen, is a redraw.
 +const BULK: usize = 14;
 +/// Lines remembered as already read.
@@ -2585,7 +2585,7 @@ index 0000000..2523944
 +    /// The row as far as it has arrived.
 +    fn row(&self, row: &[vt::Cell], now: Instant, ink: Rgb) -> Vec<vt::Cell> {
 +        let front = self.front(now);
-+        let tick = now.saturating_duration_since(self.born).as_millis() as usize / 60;
++        let tick = now.saturating_duration_since(self.born).as_millis() as usize / 90;
 +        let glyphs = NOISE.chars().count();
 +        row.iter()
 +            .enumerate()

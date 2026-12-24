@@ -7,6 +7,8 @@ Parts of this folder are changed copies of files from herdr-app
   home/layouts/imprint.json        from layout "main"
   home/layouts/imprint-deck.json   from layout "main"
   home/mods/imprint-tabs/          from mod "sheet-tabs"
+  home/mods/imprint-side/          from mod "sheet-side"
+  home/mods/imprint-pane/          from mod "sheet-pane"
   patch/                           changes to the herdr-app source
 
 This is an unofficial mod, not affiliated with or endorsed by the Herdr project.

@@ -22,7 +22,7 @@ The first works on the stock app. The second is a source patch you build yoursel
 
 | Part | What you get |
 | --- | --- |
-| `home/`, stock app | Both themes and layouts, the still backdrops, the sidebar mark with a row of ticks that runs while an agent works, a tab bar with Claude Code usage gauges. In Deck the scope is empty: the app draws it |
+| `home/`, stock app | Both themes and layouts, the still backdrops, the sidebar mark with a row of ticks that runs while an agent works, agent statuses as square cells (four filling in turn at work, drawing into one at rest; a row of dots that becomes cells and a line over the pane), a tab bar with Claude Code usage gauges. In Deck the scope is empty: the app draws it |
 | `patch/`, own build | Drifting dust; in Deck the scope, the background terminals, wide picture tears, a slow wave of parted colors; new lines of output arriving out of random characters; a breathing, glowing cursor; printed colors in the terminal; dust sparks at typed characters (Imprint only); thumbnails of the pictures an agent sends |
 
 ## Install the look

@@ -1,3 +1,6 @@
 chrome-wall/
 wall.html
 wall-scene.ts
+gpui-kit.d.ts
+jsconfig.json
+tools/render/

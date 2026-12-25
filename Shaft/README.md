@@ -26,8 +26,8 @@ The first works on the stock app. The second is a source patch you build yoursel
 
 | Part | What you get |
 | --- | --- |
-| `home/`, stock app | The theme and layout, a still black screen with register crosses and brackets, the mark with the count of agents at work, agent statuses as red lamps (lighting in turn at work, one at rest), lamps running over a busy pane, a tab bar with Claude Code usage gauges |
-| `patch/`, own build | The screens above and the interference between them; the glass (Windows only); wide picture tears and a slow wave of parted colors; new lines of output arriving out of random characters; a breathing, glowing cursor; printed colors in the terminal; thumbnails of the pictures an agent sends, several to a message, with a viewer that steps through them |
+| `home/`, stock app | The theme and layout, a still black screen with register crosses, the mark with the count of agents at work, agent statuses as red lamps (lighting in turn at work, one at rest), lamps running over a busy pane, a tab bar with Claude Code usage gauges |
+| `patch/`, own build | The screens above, fitted to a window of any shape, and the interference between them; the glass (Windows only); wide picture tears and a slow wave of parted colors; new lines of output arriving out of random characters; a breathing, glowing cursor; printed colors in the terminal; thumbnails of the pictures an agent sends, several to a message, with a viewer that steps through them |
 
 ## Install the look
 
@@ -45,7 +45,7 @@ git apply path/to/Shaft/patch/herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
-This patch serves [Imprint](../Imprint/), [Phosphor](../Phosphor/) and [Moria](../Moria/) too, each effect set following the theme. [Imprint](../Imprint/)'s patch is newer and serves this mod as well.
+All four mods carry the same patch: one build serves [Imprint](../Imprint/), [Shaft](../Shaft/), [Phosphor](../Phosphor/) and [Moria](../Moria/), each effect set following the theme.
 
 It changes the app's vendored Windows renderer to get a real blur behind the text (noted in `vendor/PATCHES.md`). On other systems the backdrop is drawn without it, and the processor and memory readings stay at zero there.
 
@@ -57,7 +57,7 @@ The right-hand scale is this machine's processor load, the ruler at the foot its
 
 ## Tuning
 
-Read again when the file changes, in `backgrounds/shaft3.sky.json`:
+Read again when the file changes, in `backgrounds/shaft4.sky.json`:
 
 - `stage`: `order` (any of `tower`, `city`, `circuit`, `feed`, `plan`, `mix`, `station`), `hold` seconds a screen stays (give or take a third), `glitch` seconds the change takes.
 - `glass`: `blur` and `clear` in percent, `every` and `takes` in seconds, `grain` (the noise, from and to, in percent).

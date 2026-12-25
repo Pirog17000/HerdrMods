@@ -427,7 +427,7 @@
     }
   ],
   "background": {
-    "image": "backgrounds/shaft3.png",
+    "image": "backgrounds/shaft4.png",
     "fit": "cover"
   },
   "terminal_padding": [

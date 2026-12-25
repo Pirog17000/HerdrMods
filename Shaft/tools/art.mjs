@@ -1,12 +1,12 @@
 // Michael Susha aka Pirog, 2026
 // Shaft's pictures: node art.mjs. Only the paper is a picture: a black screen
-// with a lattice of crosses, brackets and grain. What moves on it is drawn by
+// with a lattice of crosses and grain, safe to crop to any window. What moves on it is drawn by
 // the app (the sky file's `stage`).
 import fs from 'fs'
 import { home, render, done, DUST } from './shoot.mjs'
 
 const [W, H] = [2217, 1533]
-const NAME = 'shaft3'
+const NAME = 'shaft4'
 
 const SHARED = `
 let seed = 2909
@@ -22,8 +22,6 @@ ${DUST}
 box(0, 0, PW, PH, '#08080b')
 const pool = c.createRadialGradient(PW * 0.88, PH * 0.7, 0, PW * 0.88, PH * 0.7, PH * 0.7); pool.addColorStop(0, 'rgba(60,100,190,.12)'); pool.addColorStop(1, 'rgba(0,0,0,0)'); box(0, 0, PW, PH, pool)
 for (let x = 110; x < PW; x += 248) for (let y = 70; y < PH; y += 248) { line(x - 8, y, x + 8, y, 'rgba(200,215,240,.12)'); line(x, y - 8, x, y + 8, 'rgba(200,215,240,.12)') }
-const ink = 'rgba(225,234,248,.34)'
-for (const [x, y, dx, dy] of [[446, 88, 1, 1], [1870, 88, -1, 1], [446, PH - 88, 1, -1], [1870, PH - 88, -1, -1]]) { line(x, y, x + dx * 84, y, ink, 2); line(x, y, x, y + dy * 76, ink, 2); line(x + dx * 34, y + dy * 30, x + dx * 34, y + dy * 112, ink, 1.4) }
 dust(500, 0.18)
 const d = c.getImageData(0, 0, PW, PH), p = d.data
 for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) { const i = (y * PW + x) * 4, grain = (rnd() - 0.5) * 9; for (let k = 0; k < 3; k++) p[i + k] += grain }
@@ -53,6 +51,8 @@ const windows = []
 for (let i = 0; i < 30; i++) { const x = 430 + rnd() * 1440, y = 120 + rnd() * (H - 300); windows.push([+(x / W).toFixed(5), +(y / H).toFixed(5), +((rnd() < 0.3 ? 16 : 6) / W).toFixed(5), +(5 / H).toFixed(5), rnd() < 0.3 ? '#ff6a4a' : '#bcd6ff', +(6 + rnd() * 30).toFixed(1), +rnd().toFixed(3), true]) }
 fs.writeFileSync(home + `backgrounds/${NAME}.sky.json`, JSON.stringify({
   size: [W, H],
+  // the drawings are kept whole and held to the window's edges
+  anchored: true,
   // the backdrop moves slowly: fifteen frames a second are plenty
   frame: 66,
   // blurred by 20%, clearing to 8% now and then; a drifting noise on top

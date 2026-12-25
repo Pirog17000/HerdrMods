@@ -1,7 +1,8 @@
 // Michael Susha aka Pirog, 2026
 // Imprint's pictures: node art.mjs [width height]. A dusty technical print: a
 // ring engraved in a horizontal line screen, register marks, scales, grain. The
-// patched app takes the sheet without the ring and engraves figures of its own.
+// patched app takes bare paper, lays the marks on it piece by piece so that each
+// holds to its edge of the window, and engraves figures of its own.
 import fs from 'fs'
 import { home, render, done, DUST } from './shoot.mjs'
 
@@ -111,12 +112,13 @@ function press() {
   c.putImageData(out, 0, 0)
 }
 
-if (LAYER === 'base' || LAYER === 'bare') { box(0, 0, PW, PH, '#1c1c1e'); engraving(LAYER === 'base'); marks(); dust(1500, 0.34); press() }
+if (LAYER === 'base') { box(0, 0, PW, PH, '#1c1c1e'); engraving(true); marks(); dust(1500, 0.34); press() }
+if (LAYER === 'bare') { box(0, 0, PW, PH, '#1c1c1e'); dust(1500, 0.34); press() }
 if (LAYER === 'dust0') dust(190, 0.5)
 if (LAYER === 'dust1') dust(110, 0.34)
 `
 
-for (const [layer, file] of [['base', 'imprint.png'], ['bare', 'imprint.bare.png'], ['dust0', 'imprint.dust0.png'], ['dust1', 'imprint.dust1.png']]) {
+for (const [layer, file] of [['base', 'imprint.png'], ['bare', 'imprint.bare2.png'], ['dust0', 'imprint.dust0.png'], ['dust1', 'imprint.dust1.png']]) {
   render('backgrounds/' + file, W, H, `<canvas style="display:block"></canvas><script>const LAYER='${layer}', PW=${W}, PH=${H}</script><script>${draw}</script>`)
 }
 
@@ -131,6 +133,38 @@ render('mods/imprint-mark/mark.png', 528, 132, `<svg width="528" height="132" st
   <mask id="rows" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="132"><rect width="140" height="132" fill="url(#p)"/></mask></defs>
   <g opacity=".34">${mark(-2.2, '#c2645c')}${mark(2.2, '#5c7fc2')}</g>${mark(0, '#c6c5c1')}</svg>`)
 
+// The sheet's marks, each a piece of its own that holds to its edge. `spare`
+// is how much wider than the design the window must be for a piece to show.
+const pieces = []
+function piece(name, x, y, w, h, anchor, body, spare = 0) {
+  const file = `imprint.${name}.png`
+  render('backgrounds/' + file, w, h, `<canvas width="${w}" height="${h}" style="display:block"></canvas><script>
+const PW = ${W}, PH = ${H}, c = document.querySelector('canvas').getContext('2d')
+c.translate(${-x}, ${-y})
+const thin = 'rgba(160,158,152,.3)', ink = 'rgba(176,174,168,.52)'
+const box = (x, y, w, h, f) => { c.fillStyle = f; c.fillRect(x, y, w, h) }
+const line = (x0, y0, x1, y1, f, w = 1) => { c.strokeStyle = f; c.lineWidth = w; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke() }
+const label = (text, x, y, size, f, align = 'left') => { c.fillStyle = f; c.font = size + 'px Consolas, monospace'; c.textAlign = align; c.fillText([...text].join(String.fromCharCode(8202)), x, y) }
+const register = (x, y, r) => { const ink = 'rgba(176,174,168,.5)'; c.strokeStyle = ink; c.lineWidth = 1.4; c.beginPath(); c.arc(x, y, r, 0, 7); c.stroke(); c.beginPath(); c.arc(x, y, r * 0.45, 0, 7); c.stroke(); line(x - r * 1.7, y, x + r * 1.7, y, ink, 1.2); line(x, y - r * 1.7, x, y + r * 1.7, ink, 1.2) }
+const corner = (x, y, sx, sy) => { line(x, y - sy * 30, x, y - sy * 8, ink); line(x - sx * 30, y, x - sx * 8, y, ink) }
+const scale = (x, from, to, side) => { line(x, from, x, to, thin); for (let i = 0; i <= 92; i++) { const y = from + i * (to - from) / 92; line(x - side * (i % 8 ? 6 : 14), y, x, y, thin) } }
+${body}
+</script>`)
+  pieces.push({ file, x, y, w, h, anchor, spare })
+}
+const m = 46
+piece('nw', m - 34, m - 34, 40, 40, [0, 0], `corner(${m}, ${m}, 1, 1)`)
+piece('ne', W - m - 6, m - 34, 40, 40, [1, 0], `corner(PW - ${m}, ${m}, -1, 1)`)
+piece('sw', m - 34, H - m - 6, 40, 40, [0, 1], `corner(${m}, PH - ${m}, 1, -1)`)
+piece('se', W - m - 6, H - m - 6, 40, 40, [1, 1], `corner(PW - ${m}, PH - ${m}, -1, -1)`)
+piece('name', 1780, 150, 390, 90, [1, 0], `register(PW * 0.955, PH * 0.125, 17); label('HERDR \\u00b7 IMPRINT', PW * 0.93, PH * 0.125 + 6, 19, ink, 'right')`)
+piece('wedge', Math.round(W * 0.4), Math.round(H * 0.125) - 16, 280, 18, [0.5, 0], `for (let i = 0; i < 9; i++) { const g = 34 + i * 17; box(PW * 0.4 + i * 30, PH * 0.125 - 14, 29, 14, 'rgb(' + g + ',' + g + ',' + g + ')') }`)
+piece('target', Math.round(W * 0.335) - 26, Math.round(H * 0.88) - 26, 52, 52, [0.5, 1], `register(PW * 0.335, PH * 0.88, 13)`)
+piece('scale', Math.round(W * 0.968) - 20, Math.round(H * 0.2) - 2, 24, Math.round(H * 0.6) + 4, [1, 0.5], `scale(PW * 0.968, PH * 0.2, PH * 0.8, 1)`)
+// only on a wide screen: the left side gets a scale of its own, and a second target
+piece('scale2', 500, Math.round(H * 0.2) - 2, 24, Math.round(H * 0.6) + 4, [0, 0.5], `scale(504, PH * 0.2, PH * 0.8, -1)`, 300)
+piece('target2', 600, 190, 60, 60, [0, 0], `register(630, 220, 15)`, 300)
+
 // A few cells of a data block that switch, slowly, and the dust sliding by.
 let seed = 71
 const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647
@@ -141,11 +175,17 @@ for (let col = 0; col < 18; col++) for (let row = 0; row < 5; row++) {
 fs.writeFileSync(home + 'backgrounds/imprint.sky.json', JSON.stringify({
   size: [W, H],
   // the patched app: the sheet without the ring, and figures that turn on it
-  bare: 'imprint.bare.png',
+  bare: 'imprint.bare2.png',
+  // a soft line down the window every 5 to 8 seconds, parting the colors
+  scanline: { every: [5, 8], takes: 4.5, height: 50, spread: 7 },
+  anchored: true,
+  pieces,
   frame: 40,
   engraving: {
     x: +(W * 0.715).toFixed(1), y: +(H * 0.43).toFixed(1), r: +(H * 0.418).toFixed(1), pitch: 9,
     hold: 45, morph: 3, turn: 1.2, dispersion: 3,
+    anchor: [1, 0.5], rules: 0.075, cross: true,
+    ruler: [+(W * 0.4).toFixed(1), +(W * 0.93).toFixed(1), +(H * 0.925).toFixed(1)],
     order: ['ring', 'cube', 'knot', 'mobius', 'rhombus', 'sphere'],
     caption: { left: [+(W * 0.4).toFixed(1), +(H * 0.9).toFixed(1)], right: [+(W * 0.93).toFixed(1), +(H * 0.9).toFixed(1)], size: 17, every: 16 },
   },

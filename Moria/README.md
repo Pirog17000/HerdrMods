@@ -13,7 +13,7 @@ It comes in two parts. The first works on the stock app. The second is a source 
 | Part | What you get |
 | --- | --- |
 | `home/`, stock app | Theme, layout, cavern backdrop, the company's camp in the sidebar, see-through pane headers, tab bar with Claude Code usage gauges |
-| `patch/`, own build | Glowing layers over the backdrop, gold glint and typing sparks, the wizard and four travellers walking on the text of a terminal |
+| `patch/`, own build | Glowing layers over the backdrop, gold glint and typing sparks, the wizard and four travellers walking on the text of a terminal; a wider hall for a wider window |
 
 The patch also carries changes that are not about the looks:
 
@@ -37,6 +37,8 @@ git apply path/to/Moria/patch/moria-herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
+All four mods carry the same patch: one build serves [Imprint](../Imprint/), [Shaft](../Shaft/), [Phosphor](../Phosphor/) and [Moria](../Moria/), each effect set following the theme.
+
 Run `target/release/herdr-app`. A source build does not update itself.
 
 The travellers appear only in the `moria` theme. The glint and sparks appear in every theme; `"gold_fx": false` in `settings.json` turns off the drawing over terminals.
@@ -51,7 +53,7 @@ const ACCOUNTS = ["claude"];
 
 ## Redraw the backdrop
 
-The pictures are 2217×1533. For another window size, with Node 22.6+ and Chrome:
+The hall is 2217×1533. The patched app takes `moria-wall2@185.png` or `moria-wall2@237.png` instead when the window is closer to that shape (1.85 or 2.37 to 1). For a size of your own, with Node 22.6+ and Chrome:
 
 ```sh
 node --experimental-strip-types tools/wall.mjs <width> <height> <new-name>

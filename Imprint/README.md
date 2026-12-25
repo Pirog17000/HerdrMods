@@ -23,7 +23,7 @@ The first works on the stock app. The second is a source patch you build yoursel
 | Part | What you get |
 | --- | --- |
 | `home/`, stock app | Both themes and layouts, the still backdrops, the sidebar mark with a row of ticks that runs while an agent works, agent statuses as square cells (four filling in turn at work, drawing into one at rest; a row of dots that becomes cells and a line over the pane), a tab bar with Claude Code usage gauges. In Deck the scope is empty: the app draws it |
-| `patch/`, own build | Drifting dust; in Imprint the turning figures and their captions; in Deck the scope, the background terminals, wide picture tears, a slow wave of parted colors; new lines of output arriving out of random characters; a breathing, glowing cursor; printed colors in the terminal; dust sparks at typed characters (Imprint only); thumbnails of the pictures an agent sends |
+| `patch/`, own build | Drifting dust; in Imprint the turning figures, their captions and a soft scanline every 5 to 8 seconds; marks that hold to the edges of a window of any shape; in Deck the scope, the background terminals, wide picture tears, a slow wave of parted colors; new lines of output arriving out of random characters; a breathing, glowing cursor; printed colors in the terminal; dust sparks at typed characters (Imprint only); thumbnails of the pictures an agent sends |
 
 ## Install the look
 
@@ -41,7 +41,7 @@ git apply path/to/Imprint/patch/herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
-This patch is the newest build of the four mods: it serves [Moria](../Moria/), [Phosphor](../Phosphor/) and [Shaft](../Shaft/) too, each effect set following the theme. It changes the app's vendored Windows renderer, for Shaft's blur behind the text and Imprint's parting of colors (noted in `vendor/PATCHES.md`). It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
+All four mods carry the same patch: one build serves [Imprint](../Imprint/), [Shaft](../Shaft/), [Phosphor](../Phosphor/) and [Moria](../Moria/), each effect set following the theme. It changes the app's vendored Windows renderer, for Shaft's blur behind the text and Imprint's parting of colors (noted in `vendor/PATCHES.md`). It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
 
 The moving Deck costs processor time: about a third of one core on the author's machine with the window in front and full of text. `"gold_fx": false` in `settings.json` turns all of it off.
 
@@ -50,7 +50,8 @@ The moving Deck costs processor time: about a third of one core on the author's 
 Everything below is read again when the file changes.
 
 - `backgrounds/imprint-deck3.sky.json`: `consoles` (place, size, `alpha`, `blur`, speed and line templates), `scope`, `tear` (`every`, `odds`), `wave`, `drifts`, `windows`.
-- `backgrounds/imprint.sky.json`, `engraving`: place and reach of the figure, `hold` seconds it stands, `morph` seconds the change takes, `turn` degrees a second, `dispersion` (how far red and blue part at its edges), `order`, and the `caption`.
+- `backgrounds/imprint.sky.json`, `engraving`: place and reach of the figure, `hold` seconds it stands, `morph` seconds the change takes, `turn` degrees a second, `dispersion` (how far red and blue part at its edges), `order`, the `caption`, and `anchor` (which edges it holds to).
+- `backgrounds/imprint.sky.json`: `scanline` (`every` from and to in seconds, `takes`, `height` and `spread` in screen pixels) and `pieces`, the marks with the edges each holds to.
 - `themes/imprint*.json`, under `colors`: `print_a` and `print_b` make a theme a print (their colors are the off-register ghosts); `print_white` softens white; `caret` gives the breathing cursor; `decode` makes new lines arrive out of noise; `ember_a`..`ember_c` give typing its sparks.
 
 How fast lines decode is in the code: `SPEED` in `src/terminal/gold/decode.rs`.

@@ -1,5 +1,7 @@
 // Michael Susha aka Pirog, 2026
-// All of Phosphor's pictures: node art.mjs [width height]
+// All of Phosphor's pictures: node art.mjs [width height [name]]
+// Wider windows get pictures of their own, named `phosphor-city@<percent>`:
+// node art.mjs 2840 1533 phosphor-city@185, node art.mjs 3633 1533 phosphor-city@237
 // The city behind the window with its layers, the HERDR mark for the sidebar and
 // the striped plate. Needs Chrome: set CHROME if it is not in the
 // default Windows place.
@@ -13,6 +15,9 @@ const tmp = here + 'render/'
 const CHROME = process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 const FONT = pathToFileURL(home + 'mods/phosphor-logo/fonts/ChakraPetch-SemiBold.ttf').href
 const [W, H] = [Number(process.argv[2] ?? 2217), Number(process.argv[3] ?? 1533)]
+const NAME = process.argv[4] ?? 'phosphor-city'
+// the mark, the plate and the readme's picture are made with the first city
+const FIRST = !NAME.includes('@')
 fs.mkdirSync(tmp, { recursive: true })
 
 function shoot(file, w, h, body) {
@@ -58,6 +63,7 @@ const shade = (shape, filter, width, o) => `<g filter="url(#${filter})" opacity=
 const tag = (x, y, size) => shade(words(x, y + 2, size, ''), 'b0', 6, 1) + [[-1.5, '#ff2a4a'], [1.5, '#2a5cff'], [0, '#cfe0ff']].map(([dx, c]) =>
   words(x + dx, y, size, `fill="${c}"`)).join('')
 
+if (FIRST) {
 shoot('mods/phosphor-logo/mark.png', 528, 192,
   `${defs}<g transform="${MARK}">
    <g transform="translate(0 10)">${shade(word('#000'), 'b2', 34, 0.95)}${shade(word('#000'), 'b1', 14, 0.9)}</g>
@@ -78,6 +84,7 @@ const plate = `<text x="28" y="31" font-family="P" font-size="24" letter-spacing
 const slots = Array.from({ length: 7 }, (_, i) => `<rect x="236" y="${8 + i * 8}" width="264" height="${2 * (1 + Math.floor(i / 2))}"/>`).join('')
 const dark = plate.replaceAll('fill="#ff3b30"', '') + slots
 shoot('mods/phosphor-logo/plate.png', 528, 68, `${defs}${shade(dark, 'b1', 12, 0.95)}${shade(dark, 'b0', 6, 0.9)}<g filter="url(#b1)" opacity=".8">${plate}</g>${plate}`)
+}
 
 // ---- the city ---------------------------------------------------------------
 // One page load per layer; city.js draws it.
@@ -90,10 +97,10 @@ function shot(file, w, h) {
   chrome(w, h, [`--screenshot=${file}`])
   console.log(file.slice(here.length), fs.statSync(file).size)
 }
-const art = home + 'backgrounds/phosphor-city'
-const name = (part) => `phosphor-city.${part}.png`
+const art = home + 'backgrounds/' + NAME
+const name = (part) => `${NAME}.${part}.png`
 const render = (layer, file, w = W, h = H) => { scene(layer, w, h); shot(file, w, h) }
-for (const old of fs.readdirSync(home + 'backgrounds')) if (old.startsWith('phosphor-city')) fs.rmSync(home + 'backgrounds/' + old)
+for (const old of fs.readdirSync(home + 'backgrounds')) if (old.startsWith(NAME + '.')) fs.rmSync(home + 'backgrounds/' + old)
 render('base', art + '.png')
 render('bare', art + '.still.png')
 for (const layer of ['glow0', 'flash0', 'flash1', 'front']) render(layer, art + `.${layer}.png`)
@@ -143,8 +150,10 @@ fs.writeFileSync(art + '.sky.json', JSON.stringify({
 }) + '\n')
 
 // The picture for the README: the layers as they stand at a flash.
+if (FIRST) {
 const stack = (file, opacity) => `<img src="${pathToFileURL(art + file).href}" style="position:absolute;left:0;top:0;width:${W}px;height:${H}px;opacity:${opacity}">`
 fs.mkdirSync(here + '../docs', { recursive: true })
 write(W, H, stack('.png', 1) + stack('.glow0.png', 0.7) + stack('.flash0.png', 0.6) + stack('.front.png', 1))
 shot(here + '../docs/preview.png', W, H)
+}
 fs.rmSync(tmp, { recursive: true, force: true })

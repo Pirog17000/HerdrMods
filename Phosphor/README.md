@@ -13,7 +13,7 @@ It comes in two parts. The first works on the stock app. The second is a source 
 | Part | What you get |
 | --- | --- |
 | `home/`, stock app | Theme, layout, the city backdrop, the HERDR mark, the striped plate, a restyled sidebar, pane headers and a tab bar with segmented Claude Code usage gauges. Things in the interface move only while an agent works or calls |
-| `patch/`, own build | A slowly living city: rain, clouds and fog, lightning, searchlights, windows switching, a swimming koi, signs that flicker and turn, flying cars behind the near towers. Terminal colors in the mark's inks with a neon halo; a soft wave of scanlines every few seconds; a star and broken pixels at each typed character; thumbnails of the pictures an agent sends |
+| `patch/`, own build | A slowly living city: rain, clouds and fog, lightning, searchlights, windows switching, a swimming koi, signs that flicker and turn, flying cars behind the near towers. Terminal colors in the mark's inks with a neon halo; a soft wave of scanlines every few seconds; a star and broken pixels at each typed character; thumbnails of the pictures an agent sends; a wider city for a wider window |
 
 ## Install the look
 
@@ -31,7 +31,7 @@ git apply path/to/Phosphor/patch/herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
-The patch is the same build as [Moria](../Moria/)'s with the tube added, so one app serves both looks; each effect set follows the theme. Thumbnails work in every theme: beside `[image] path` lines, and for pasted pictures. It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
+All four mods carry the same patch: one build serves [Imprint](../Imprint/), [Shaft](../Shaft/), [Phosphor](../Phosphor/) and [Moria](../Moria/), each effect set following the theme. Thumbnails work in every theme: beside `[image] path` lines, and for pasted pictures. It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
 
 `"gold_fx": false` in `settings.json` turns off the drawing over terminals, the glow and the weather.
 
@@ -48,8 +48,12 @@ A background picture moves when `<name>.sky.json` lies beside it. The sidecar na
 With Node and Chrome:
 
 ```sh
-node tools/art.mjs <width> <height>
+node tools/art.mjs
+node tools/art.mjs 2840 1533 phosphor-city@185
+node tools/art.mjs 3633 1533 phosphor-city@237
 ```
+
+The first is the city every app shows; the patched one takes the `@185` or `@237` picture when the window is closer to that shape (1.85 or 2.37 to 1).
 
 It rewrites the pictures under `home/`; copy them over again. The city is a little out of focus: `SOFT` in `tools/city.js` is the blur radius. The 20% darkening under the interface is the `background` of `sidebar` and `work` in `layouts/phosphor.json`. Set `CHROME` to your Chrome if it is not in the default Windows place.
 

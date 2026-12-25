@@ -67,6 +67,7 @@ function raster(paint, color, alpha, pitch = 4, dot = 3) {
 }
 
 // The reticle: corner brackets, graticule, a scope circle and its trace.
+if (GROUP === 'all' || GROUP === 'scope') {
 const { x: bx, y: by, s } = BOX, cx = bx + s / 2, cy = by + s / 2
 const line = (x0, y0, x1, y1, a, w = 1.5) => { k.strokeStyle = 'rgba(' + SAGE + ',' + a + ')'; k.lineWidth = w; k.beginPath(); k.moveTo(x0, y0); k.lineTo(x1, y1); k.stroke() }
 for (const [x, y, dx, dy] of [[bx, by, 1, 1], [bx + s, by, -1, 1], [bx, by + s, 1, -1], [bx + s, by + s, -1, -1]]) { line(x, y, x + dx * 56, y, .5, 3); line(x, y, x, y + dy * 56, .5, 3) }
@@ -79,14 +80,38 @@ for (const [x, y, w, h] of ${JSON.stringify(LAMPS.map((l) => l.at))}) { k.fillSt
 line(bx - 40, by, bx - 40, by + s, .2)
 for (let i = 0; i <= 40; i++) line(bx - 40 - (i % 5 ? 7 : 16), by + i * s / 40, bx - 40, by + i * s / 40, .2)
 
+}
 // The badge: the small head and the name.
+if (GROUP === 'all' || GROUP === 'badge') {
 const { x: ax, y: ay, m } = BADGE
 raster((g) => head(g, ax, ay, m, 3, '#fff', 'transparent'), SAGE, 0.5)
 raster((g) => g.fillRect(ax + 2 * (m + 3) + m * 0.24, ay + 2 * (m + 3) + m * 0.12, m * 0.52, m * 0.18), ORANGE, 0.85, 3, 2.5)
 raster((g) => { g.font = '700 46px "Yu Gothic"'; g.fillText('\\u30cf\\u30fc\\u30c0\\u30fc', ax + 4 * m + 34, ay + 52) }, SAGE, 0.55, 3, 2.5)
 raster((g) => { g.letterSpacing = '17px'; g.font = '700 27px Bahnschrift'; g.fillText('HERDR', ax + 4 * m + 37, ay + 94); g.fillRect(ax + 4 * m + 37, ay + 103, 186, 3) }, SAGE, 0.5, 3, 2.5)
 
-if (LAYER === 'base') {
+}
+// What only a wide screen has room for: a small dial and a bank of levels.
+if (GROUP === 'dial') {
+  k.strokeStyle = 'rgba(' + SAGE + ',.3)'; k.lineWidth = 1.5
+  for (const r of [70, 48, 12]) { k.beginPath(); k.arc(560, 260, r, 0, 7); k.stroke() }
+  for (let i = 0; i < 36; i++) { const a = i / 36 * Math.PI * 2, out = i % 9 ? 80 : 92; k.beginPath(); k.moveTo(560 + Math.cos(a) * 70, 260 + Math.sin(a) * 70); k.lineTo(560 + Math.cos(a) * out, 260 + Math.sin(a) * out); k.stroke() }
+  pixels(k, 'AUX 02', 520, 385, SAGE, .4)
+}
+if (GROUP === 'levels') {
+  for (let i = 0; i < 26; i++) { const tall = 3 + Math.floor(rnd() * 11); for (let j = 0; j < tall; j++) { k.fillStyle = 'rgba(' + (j > 10 ? ORANGE : SAGE) + ',' + (0.16 + j * 0.018) + ')'; k.fillRect(1040 + i * 16, 1150 - j * 12, 10, 8) } }
+  k.fillStyle = 'rgba(' + SAGE + ',.3)'; k.fillRect(1040, 1164, 416, 2)
+  pixels(k, 'LEVELS  L/R', 1040, 1190, SAGE, .4)
+}
+
+// One group of the drawing alone, cut to its box, softened as on the sheet.
+if (LAYER === 'piece') {
+  page.width = OW; page.height = OH
+  c.filter = 'blur(9px)'; c.globalAlpha = 0.4; c.drawImage(ink, -OX, -OY); c.globalAlpha = 0.9
+  c.filter = 'blur(1.6px)'; c.drawImage(ink, -OX, -OY); c.filter = 'none'; c.globalAlpha = 1
+}
+
+if (LAYER === 'base' || LAYER === 'bare') {
+  const cx = BOX.x + BOX.s / 2, cy = BOX.y + BOX.s / 2
   c.fillStyle = '#192223'; c.fillRect(0, 0, PW, PH)
   const pool = (x, y, r, color) => { const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, color); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(0, 0, PW, PH) }
   pool(cx, cy, PH * 0.6, 'rgba(70,116,108,.13)')
@@ -112,23 +137,28 @@ if (LAYER === 'base') {
   c.putImageData(out, 0, 0)
 }
 
-// The picture's lines in one color.
-function tinted(color) {
-  const t = canvas(), g = t.getContext('2d')
-  g.drawImage(ink, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = 'rgb(' + color + ')'; g.fillRect(0, 0, PW, PH)
-  return t
-}
 if (LAYER === 'split') {
   // What the wave shows as it passes: the lines drawn apart, the tube a touch brighter.
   c.fillStyle = 'rgba(150,200,190,.045)'; c.fillRect(0, 0, PW, PH)
-  c.globalAlpha = 0.85; c.drawImage(tinted('232,86,48'), -11, 0); c.drawImage(tinted('60,200,210'), 11, 0); c.globalAlpha = 1
   for (let i = 0; i < 9000; i++) { c.fillStyle = 'rgba(' + (rnd() < 0.5 ? '232,86,48' : '60,200,210') + ',' + range(0.08, 0.3) + ')'; c.fillRect(range(0, PW), range(0, PH), range(2, 7), 1.5) }
 }
 `
 const page = (w, h, constants, body) => `<canvas style="display:block"></canvas><script>${constants}</script><script>${body}</script>`
-for (const layer of ['base', 'split']) {
-  render(`backgrounds/${NAME}${layer === 'base' ? '' : '.' + layer}.png`, W, H, page(W, H, `const LAYER='${layer}', PW=${W}, PH=${H}`, picture))
+for (const [layer, group] of [['base', 'all'], ['bare', 'none'], ['split', 'none']]) {
+  render(`backgrounds/${NAME}${layer === 'base' ? '' : '.' + layer}.png`, W, H, page(W, H, `const LAYER='${layer}', GROUP='${group}', PW=${W}, PH=${H}`, picture))
 }
+// The drawing's groups, each to hold to its edge of the window; `spare` is how
+// much wider than the design the window must be for one to show.
+const pieces = []
+function piece(group, x, y, w, h, anchor, spare = 0) {
+  const file = `${NAME}.${group}.png`
+  render('backgrounds/' + file, w, h, page(w, h, `const LAYER='piece', GROUP='${group}', OX=${x}, OY=${y}, OW=${w}, OH=${h}, PW=${W}, PH=${H}`, picture))
+  pieces.push({ file, x, y, w, h, anchor, spare })
+}
+piece('scope', BOX.x - 70, BOX.y - 70, BOX.s + 140, BOX.s + 100, [1, 0])
+piece('badge', BADGE.x - 30, BADGE.y - 40, 420, 190, [1, 1])
+piece('dial', 450, 150, 220, 260, [0, 0], 400)
+piece('levels', 1020, 990, 460, 230, [0.5, 0.5], 700)
 
 // Running lines: each strip is as wide as the picture and meets itself.
 const STRIP = 30
@@ -166,23 +196,26 @@ for (let col = 0; col < CELLS.cols; col++) for (let row = 0; row < CELLS.rows; r
 const run = (i, at, speed, alpha) => ({ file: `${NAME}.run${i}.png`, y: +at.toFixed(4), h: +(STRIP / H).toFixed(5), speed, alpha })
 fs.writeFileSync(home + `backgrounds/${NAME}.sky.json`, JSON.stringify({
   size: [W, H],
+  bare: `${NAME}.bare.png`,
+  anchored: true,
+  pieces,
   // Live, drawn by the app: tears, the wave, the scope and the terminals.
   tear: { every: 3.2, odds: 0.75, split: `${NAME}.split.png` },
   wave: { file: `${NAME}.split.png`, every: 17, takes: 3.8, h: 0.17 },
-  scope: { x: +((BOX.x + BOX.s / 2) / W).toFixed(4), y: +((BOX.y + BOX.s / 2) / H).toFixed(4), r: +(BOX.s * 0.42 / W).toFixed(4), color: '#7fbcb0' },
+  scope: { anchor: [1, 0], x: +((BOX.x + BOX.s / 2) / W).toFixed(4), y: +((BOX.y + BOX.s / 2) / H).toFixed(4), r: +(BOX.s * 0.42 / W).toFixed(4), color: '#7fbcb0' },
   consoles: [
     // readouts under the scope
-    { x: 0.63, y: 0.545, size: 21, color: '#a9c6b4', alpha: 0.26, blur: 0.12, live: 0.45, lines: ['NOISE -{55-68} dB   SYNC {97-99}.{0-9}%   CH {1-8}   {k}'] },
+    { anchor: [1, 0], x: 0.63, y: 0.545, size: 21, color: '#a9c6b4', alpha: 0.26, blur: 0.12, live: 0.45, lines: ['NOISE -{55-68} dB   SYNC {97-99}.{0-9}%   CH {1-8}   {k}'] },
     // a session scrolling by
-    { x: 0.63, y: 0.588, size: 22, color: '#a9c6b4', alpha: 0.2, blur: 0.12, every: 1.6, rows: 9, block: 14, lines: [
+    { anchor: [1, 0], x: 0.63, y: 0.588, size: 22, color: '#a9c6b4', alpha: 0.2, blur: 0.12, every: 1.6, rows: 9, block: 14, lines: [
       '> attach pane {1-12}', 'agent {1-9} :: stream open', 'read {h4}:{h4} ............. {ok}', 'diff src/{k} +{4-180} -{1-60}',
       'herd sync {h2}{h2} .......... {ok}', 'tool call #{100-999} ........ {ok}', '> trace node {h2}.{h2}.{h2}', 'flush buffer {16-512} frames',
       'warn: noise floor -{40-52} dB', '{k} / {k} :: 接続', '>'] },
     // another at the left, slower and fainter
-    { x: 0.215, y: 0.615, size: 19, color: '#6fa8a0', alpha: 0.16, blur: 0.12, every: 2.7, rows: 10, block: 13, lines: [
+    { anchor: [0, 0.5], x: 0.215, y: 0.615, size: 19, color: '#6fa8a0', alpha: 0.16, blur: 0.12, every: 2.7, rows: 10, block: 13, lines: [
       '0x{h4}  {h2} {h2} {h2} {h2} {h2} {h2}', '{k} {k} {k}', 'sec {10-99} / {10-99} ...... {ok}', '// {k} :: {h4}', 'rx {h2}  tx {h2}  err {0-3}', '> scan {1-64}'] },
     // memory, rewritten in place
-    { x: 0.43, y: 0.13, size: 17, color: '#6fa8a0', alpha: 0.12, blur: 0.12, live: 0.9, lines: Array(12).fill('{h4}  {h2} {h2} {h2} {h2}  {h2} {h2} {h2} {h2}') },
+    { anchor: [0.5, 0], x: 0.43, y: 0.13, size: 17, color: '#6fa8a0', alpha: 0.12, blur: 0.12, live: 0.9, lines: Array(12).fill('{h4}  {h2} {h2} {h2} {h2}  {h2} {h2} {h2} {h2}') },
   ],
   drifts: [
     { file: 'imprint.dust0.png', y: 0, h: 1, speed: 0.0016, alpha: 0.75 },

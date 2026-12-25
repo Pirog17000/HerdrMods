@@ -3479,7 +3479,7 @@ index 8230256..2e97957 100644
              {
                  let option_as_alt = if _force_alt { gpui_macos::OptionAsAlt::Both } else { gpui_macos::option_as_alt() };
 diff --git a/src/window.rs b/src/window.rs
-index 6a83add..9dc95e7 100644
+index 6a83add..3ca6c26 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -8,6 +8,8 @@ use crate::hc::Core;
@@ -3565,7 +3565,7 @@ index 6a83add..9dc95e7 100644
                  Fit::Contain => ObjectFit::Contain,
              };
 -            el.child(img(mods::app_dir().join(image)).absolute().top_0().left_0().size_full().object_fit(fit))
-+            let path = mods::app_dir().join(image);
++            let path = weather::fitted(&mods::app_dir().join(image));
 +            let shown = weather::bare(&path).unwrap_or_else(|| path.clone());
 +            let el = el.child(img(shown).absolute().top_0().left_0().size_full().object_fit(object()));
 +            weather::over(glow_layers(el, &path, object), &path, matches!(fit, Fit::Cover))
@@ -3595,10 +3595,11 @@ index 6a83add..9dc95e7 100644
  fn shadow(el: Div, s: Option<&str>) -> Div {
      match s {
          Some("sm") => el.shadow_sm(),
-@@ -6162,6 +6213,22 @@ fn shadow(el: Div, s: Option<&str>) -> Div {
+@@ -6162,6 +6213,23 @@ fn shadow(el: Div, s: Option<&str>) -> Div {
  
  impl Render for AppWindow {
      fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++        weather::window_is(window.viewport_size());
 +        for t in self.terms.values() {
 +            let claude = self.model.agents.get(&t.address).and_then(|a| a.app.as_deref()) == Some("claude-code");
 +            if t.view.read(cx).is_claude() != claude {
@@ -3618,7 +3619,7 @@ index 6a83add..9dc95e7 100644
          crate::bench::count(&crate::bench::WINDOW);
          let _timed = crate::bench::timed(&crate::bench::WINDOW_US);
          crate::bench::frame_start();
-@@ -6274,7 +6341,10 @@ impl Render for AppWindow {
+@@ -6274,7 +6342,10 @@ impl Render for AppWindow {
                      }
                  }
              }))
@@ -3630,7 +3631,7 @@ index 6a83add..9dc95e7 100644
              .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
                  this.drag_window(ev, window);
                  if this.drag.is_none() {
-@@ -6295,6 +6365,7 @@ impl Render for AppWindow {
+@@ -6295,6 +6366,7 @@ impl Render for AppWindow {
                  this.finish_divider_drag(window, cx);
              }))
              .child(tree)
@@ -3815,10 +3816,10 @@ index 0000000..b81db33
 +}
 diff --git a/src/window/weather.rs b/src/window/weather.rs
 new file mode 100644
-index 0000000..89a294d
+index 0000000..ef7e081
 --- /dev/null
 +++ b/src/window/weather.rs
-@@ -0,0 +1,902 @@
+@@ -0,0 +1,1053 @@
 +// Michael Susha aka Pirog, 2026
 +//! What moves over a background picture: clouds and fog drifting, lightning,
 +//! a wave of parted colors, searchlights, windows switching, beacons, a swimming koi, signs that flicker
@@ -3853,6 +3854,37 @@ index 0000000..89a294d
 +static DRAWN: Mutex<Option<Instant>> = Mutex::new(None);
 +/// The time between frames the sky drawn last asked for, in ms.
 +static PACE: AtomicU64 = AtomicU64::new(40);
++
++/// The window's width over its height, in thousandths.
++static SHAPE: AtomicU64 = AtomicU64::new(1450);
++/// Pictures drawn for wider windows lie beside one as `<name>@<percent>.png`,
++/// each with sidecars of its own.
++const WIDER: [u32; 2] = [185, 237];
++
++pub fn window_is(size: Size<Pixels>) {
++    let (w, h) = (f32::from(size.width), f32::from(size.height));
++    SHAPE.store((w / h.max(1.0) * 1000.0) as u64, Ordering::Relaxed);
++}
++
++/// The picture painted for the shape nearest the window's: `image` itself
++/// (taken as 1.45 to one) or a wider one beside it.
++pub fn fitted(image: &Path) -> PathBuf {
++    let shape = SHAPE.load(Ordering::Relaxed) as f32 / 1000.0;
++    // How far off a shape is, as a ratio either way.
++    let off = |drawn: f32| (shape / drawn).ln().abs();
++    let mut best = (off(1.45), image.to_path_buf());
++    for percent in WIDER {
++        let drawn = percent as f32 / 100.0;
++        if off(drawn) < best.0 {
++            let (Some(stem), Some(folder)) = (image.file_stem().and_then(|s| s.to_str()), image.parent()) else { break };
++            let file = folder.join(format!("{stem}@{percent}.png"));
++            if file.is_file() {
++                best = (off(drawn), file);
++            }
++        }
++    }
++    best.1
++}
 +
 +/// How long to wait for the next frame of the weather.
 +pub fn pace() -> Duration {
@@ -3966,6 +3998,22 @@ index 0000000..89a294d
 +    h: f32,
 +}
 +
++/// A part of the design drawn by itself, so that it can hold to its edge.
++#[derive(Deserialize, Clone)]
++struct Piece {
++    file: String,
++    /// Where it lies in the design, in picture px.
++    x: f32,
++    y: f32,
++    w: f32,
++    h: f32,
++    anchor: [f32; 2],
++    /// Only where the window leaves at least this much picture px beside the
++    /// design: what fills a wide screen.
++    #[serde(default)]
++    spare: f32,
++}
++
 +/// Strips of a wave, each fainter the nearer an edge.
 +const SLICES: u32 = 9;
 +
@@ -3975,6 +4023,8 @@ index 0000000..89a294d
 +/// clears every `block` lines. `x`, `y` in the picture, `size` in its px.
 +#[derive(Deserialize, Clone)]
 +struct Console {
++    #[serde(default)]
++    anchor: Option<[f32; 2]>,
 +    x: f32,
 +    y: f32,
 +    size: f32,
@@ -3998,6 +4048,8 @@ index 0000000..89a294d
 +/// its middle, and its radius as a share of the picture's width.
 +#[derive(Deserialize, Clone)]
 +struct Scope {
++    #[serde(default)]
++    anchor: Option<[f32; 2]>,
 +    x: f32,
 +    y: f32,
 +    r: f32,
@@ -4300,6 +4352,35 @@ index 0000000..89a294d
 +    }
 +}
 +
++/// A soft band going down the window now and then, parting the colors of the
++/// backdrop as it passes.
++#[derive(Deserialize, Clone, Copy)]
++struct Scanline {
++    /// Seconds from one to the next: between these.
++    every: [f32; 2],
++    /// Seconds to cross the window.
++    takes: f32,
++    /// Height of the band and how far the colors part at its middle, in screen px.
++    height: f32,
++    spread: f32,
++}
++
++impl Scanline {
++    /// How far down the window the band is at `t`, 0 to 1, if one is on its way.
++    fn way(&self, t: f64) -> Option<f32> {
++        let [low, high] = self.every;
++        // One a round of the mean length, each late by its own measure.
++        let round = f64::from((low + high) / 2.0).max(0.5);
++        let start = |n: u64| n as f64 * round + f64::from(chance(n as u32, 71) * (high - low).max(0.0) / 2.0);
++        let mut n = (t / round) as u64;
++        if t < start(n) {
++            n = n.saturating_sub(1);
++        }
++        let k = (t - start(n)) as f32 / self.takes.max(0.1);
++        (0.0..=1.0).contains(&k).then_some(k)
++    }
++}
++
 +#[derive(Deserialize, Default)]
 +#[serde(default)]
 +struct Sky {
@@ -4329,8 +4410,12 @@ index 0000000..89a294d
 +    /// Time between frames in ms, where a slow sky needs fewer than the rest.
 +    frame: Option<u64>,
 +    glass: Option<Glass>,
++    scanline: Option<Scanline>,
 +    /// Figures engraved live, in place of one printed in the picture.
 +    engraving: Option<figure::Engraving>,
++    /// Keep the design whole in any window: see `Frame`.
++    anchored: bool,
++    pieces: Vec<Piece>,
 +    /// The live backdrop, drawn under everything else.
 +    stage: Option<stage::Stage>,
 +}
@@ -4369,6 +4454,36 @@ index 0000000..89a294d
 +    top: f32,
 +    width: f32,
 +    height: f32,
++    /// Window left over beyond the design, shared out by anchors.
++    spare: (f32, f32),
++}
++
++/// How a sky's picture px fall on the window.
++#[derive(Clone, Copy)]
++struct Frame {
++    size: [f32; 2],
++    cover: bool,
++    /// The design is kept whole and its parts hold to the window's edges.
++    anchored: bool,
++}
++
++impl Frame {
++    fn on(self, bounds: Bounds<Pixels>) -> Place {
++        if !self.anchored {
++            return Place::of(self.size, self.cover, bounds);
++        }
++        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
++        let [iw, ih] = self.size;
++        let scale = (w / iw).min(h / ih);
++        Place { left: f32::from(bounds.origin.x), top: f32::from(bounds.origin.y), width: iw * scale, height: ih * scale, spare: (w - iw * scale, h - ih * scale) }
++    }
++}
++
++/// The edge a point of the design holds to (0 near, 0.5 middle, 1 far), by the
++/// third of the design it is in.
++fn held(x: f32, y: f32) -> [f32; 2] {
++    let third = |v: f32| if v < 0.333 { 0.0 } else if v > 0.667 { 1.0 } else { 0.5 };
++    [third(x), third(y)]
 +}
 +
 +impl Place {
@@ -4376,7 +4491,12 @@ index 0000000..89a294d
 +        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
 +        let [iw, ih] = size;
 +        let scale = if cover { (w / iw).max(h / ih) } else { (w / iw).min(h / ih) };
-+        Self { left: f32::from(bounds.origin.x) + (w - iw * scale) / 2.0, top: f32::from(bounds.origin.y) + (h - ih * scale) / 2.0, width: iw * scale, height: ih * scale }
++        Self { left: f32::from(bounds.origin.x) + (w - iw * scale) / 2.0, top: f32::from(bounds.origin.y) + (h - ih * scale) / 2.0, width: iw * scale, height: ih * scale, spare: (0.0, 0.0) }
++    }
++
++    /// Moved to where a thing anchored so stands.
++    fn pinned(&self, [ax, ay]: [f32; 2]) -> Self {
++        Self { left: self.left + ax * self.spare.0, top: self.top + ay * self.spare.1, spare: (0.0, 0.0), ..*self }
 +    }
 +
 +    fn at(&self, x: f32, y: f32) -> Point<Pixels> {
@@ -4473,7 +4593,9 @@ index 0000000..89a294d
 +        let lean = lean + swing * (TAU * round_of(t, period, x)).sin();
 +        shaft(window, place.at(x, y), place.at(x + lean, 0.05), 4.0 * unit, spread * place.width, tint(0xaad6ff, 0.13));
 +    }
++    let whole = place;
 +    for (x, y, w, h, hex, period, phase, lamp) in &sky.windows {
++        let place = whole.pinned(held(x + w / 2.0, y + h / 2.0));
 +        // On for a part of its round, fading in and out over a second and a bit.
 +        let at = round_of(t, *period, *phase);
 +        let part = if *lamp { 0.4 } else { 0.24 };
@@ -4588,11 +4710,14 @@ index 0000000..89a294d
 +    let Some(folder) = image.parent().map(Path::to_path_buf) else { return el };
 +    let file = |name: &str| folder.join(name);
 +    let measure = sky.size;
++    let frame = Frame { size: measure, cover, anchored: sky.anchored };
++    // Effects that sweep the whole window fill it, whatever the design does.
++    let filling = Frame { size: measure, cover: cover || sky.anchored, anchored: false };
 +    let moving = crate::settings::get().gold_fx;
 +    let t = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |t| t.as_secs_f64());
 +    let whole = |name: &str, alpha: f32| {
 +        let file = file(name);
-+        sheet(alpha, move |bounds, window, _| draw(&file, bounds, Place::of(measure, cover, bounds).rect(0.0, 0.0, 1.0, 1.0), window))
++        sheet(alpha, move |bounds, window, _| draw(&file, bounds, frame.on(bounds).rect(0.0, 0.0, 1.0, 1.0), window))
 +    };
 +    if moving {
 +        *DRAWN.lock().unwrap() = Some(Instant::now());
@@ -4603,9 +4728,10 @@ index 0000000..89a294d
 +        let bands = sky.tear.as_ref().map_or_else(Vec::new, |tear| torn(t, tear.every, tear.odds));
 +        if let Some(settings) = &sky.tear {
 +            for (i, band) in bands.iter().copied().enumerate() {
-+                let (picture, split) = (image.to_path_buf(), file(&settings.split));
++                // The sheet as shown: what stands on it apart is not torn with it.
++                let (picture, split) = (sky.bare.as_deref().map_or_else(|| image.to_path_buf(), file), file(&settings.split));
 +                let seed = (t / f64::from(settings.every)) as u32 * 8 + i as u32;
-+                el = el.child(sheet(1.0, move |bounds, window, _| tear(&picture, &split, band, seed, Place::of(measure, cover, bounds), bounds, window)));
++                el = el.child(sheet(1.0, move |bounds, window, _| tear(&picture, &split, band, seed, filling.on(bounds), bounds, window)));
 +            }
 +        }
 +        if let Some(wave) = sky.wave.clone() {
@@ -4617,19 +4743,29 @@ index 0000000..89a294d
 +                    let file = file(&wave.file);
 +                    let soft = (TAU / 2.0 * (i as f32 + 0.5) / SLICES as f32).sin();
 +                    el = el.child(sheet(soft * soft, move |bounds, window, _| {
-+                        let place = Place::of(measure, cover, bounds);
++                        let place = filling.on(bounds);
 +                        let band = place.rect(0.0, top + slice * i as f32, 1.0, slice);
 +                        draw(&file, band.intersect(&bounds), place.rect(0.0, 0.0, 1.0, 1.0), window);
 +                    }));
 +                }
 +            }
 +        }
++        for piece in sky.pieces.clone() {
++            let file = file(&piece.file);
++            let [w, h] = measure;
++            el = el.child(sheet(1.0, move |bounds, window, _| {
++                let place = frame.on(bounds);
++                if place.spare.0 * w / place.width >= piece.spare {
++                    draw(&file, bounds, place.pinned(piece.anchor).rect(piece.x / w, piece.y / h, piece.w / w, piece.h / h), window);
++                }
++            }));
++        }
 +        if let Some(stage) = sky.stage.clone() {
 +            let bands = bands.clone();
-+            el = el.child(sheet(1.0, move |bounds, window, cx| stage::paint(&stage, t, measure, Place::of(measure, cover, bounds), bounds, &bands, window, cx)));
++            el = el.child(sheet(1.0, move |bounds, window, cx| stage::paint(&stage, t, measure, frame.on(bounds), bounds, &bands, window, cx)));
 +        }
 +        if let Some(engraving) = sky.engraving.clone() {
-+            el = el.child(sheet(1.0, move |bounds, window, cx| figure::paint(&engraving, t, measure, Place::of(measure, cover, bounds), window, cx)));
++            el = el.child(sheet(1.0, move |bounds, window, cx| figure::paint(&engraving, t, measure, frame.on(bounds), bounds, window, cx)));
 +        }
 +        for show in &sky.shows {
 +            let at = (t.rem_euclid(f64::from(show.every.max(0.1))) as f32 + show.phase * show.every) % show.every.max(0.1);
@@ -4639,7 +4775,7 @@ index 0000000..89a294d
 +            }
 +            let (file, show) = (file(&show.file), show.clone());
 +            el = el.child(sheet(show.alpha * bright, move |bounds, window, _| {
-+                let place = Place::of(measure, cover, bounds);
++                let place = frame.on(bounds);
 +                let whole = place.rect(show.x, show.y, show.w, show.h);
 +                let drawn = if show.down { place.rect(show.x, show.y, show.w, show.h * part) } else { place.rect(show.x, show.y, show.w * part, show.h) };
 +                draw(&file, drawn.intersect(&bounds), whole, window);
@@ -4654,26 +4790,30 @@ index 0000000..89a294d
 +            let (file, drift) = (file(&drift.file), drift.clone());
 +            let shift = (t * f64::from(drift.speed)).rem_euclid(1.0) as f32;
 +            el = el.child(sheet(drift.alpha, move |bounds, window, _| {
-+                let place = Place::of(measure, cover, bounds);
-+                for x in [shift - 1.0, shift] {
-+                    draw(&file, bounds, place.rect(x, drift.y, 1.0, drift.h), window);
++                // Dust over everything fills the window; a running line keeps its
++                // size and repeats across it.
++                let place = if drift.h >= 0.99 { filling.on(bounds) } else { frame.on(bounds).pinned([0.0, held(0.0, drift.y)[1]]) };
++                let copies = ((f32::from(bounds.size.width) / place.width).ceil() as i32).max(1);
++                for k in -1..copies {
++                    draw(&file, bounds, place.rect(shift + k as f32, drift.y, 1.0, drift.h), window);
 +                }
 +            }));
 +        }
 +        if sky.scope.is_some() || !sky.consoles.is_empty() {
 +            let view = sky.clone();
 +            el = el.child(sheet(1.0, move |bounds, window, cx| {
-+                let place = Place::of(measure, cover, bounds);
++                let place = frame.on(bounds);
 +                if let Some(s) = &view.scope {
-+                    scope(s, t, &bands, place, window);
++                    scope(s, t, &bands, place.pinned(s.anchor.unwrap_or_else(|| held(s.x, s.y))), window);
 +                }
 +                for (i, console) in view.consoles.iter().enumerate() {
++                    let place = place.pinned(console.anchor.unwrap_or_else(|| held(console.x, console.y)));
 +                    type_out(console, i as u32, t, &bands, measure[0], place, window, cx);
 +                }
 +            }));
 +        }
 +        let view = sky.clone();
-+        el = el.child(sheet(1.0, move |bounds, window, _| lights(&view, t, Place::of(measure, cover, bounds), window)));
++        el = el.child(sheet(1.0, move |bounds, window, _| lights(&view, t, frame.on(bounds), window)));
 +        if let Some(koi) = sky.swimmer.clone() {
 +            // To and fro, turning round at each end.
 +            let angle = TAU * round_of(t, koi.period, 0.0);
@@ -4681,13 +4821,13 @@ index 0000000..89a294d
 +            let wide = (heading.abs() * 5.0).clamp(0.14, 1.0);
 +            let (x, y) = (koi.x + koi.reach * angle.sin(), koi.y + koi.rise * (2.0 * angle + 0.7).sin());
 +            let frames = file(if heading >= 0.0 { &koi.right } else { &koi.left });
-+            let frame = ((t * f64::from(koi.fps)) as u64 % u64::from(koi.frames.max(1))) as f32;
++            let step = ((t * f64::from(koi.fps)) as u64 % u64::from(koi.frames.max(1))) as f32;
 +            el = el.child(sheet(1.0, move |bounds, window, _| {
-+                let place = Place::of(measure, cover, bounds);
++                let place = frame.on(bounds);
 +                let w = koi.w * wide;
 +                shaft(window, place.at(koi.from[0], koi.from[1]), place.at(x, y + koi.h * 0.12), 3.0, w * place.width * 0.36, tint(0x78c8ff, 0.11));
 +                let shown = place.rect(x - w / 2.0, y - koi.h / 2.0, w, koi.h);
-+                let strip = place.rect(x - w / 2.0 - frame * w, y - koi.h / 2.0, w * koi.frames as f32, koi.h);
++                let strip = place.rect(x - w / 2.0 - step * w, y - koi.h / 2.0, w * koi.frames as f32, koi.h);
 +                draw(&frames, shown, strip, window);
 +            }));
 +        }
@@ -4700,12 +4840,12 @@ index 0000000..89a294d
 +            let (file, sign, wide) = (file(face), sign.clone(), turn.abs().max(0.04));
 +            // Dimmer edge on.
 +            el = el.child(sheet(neon(t, i as u32) * (0.55 + 0.45 * turn.abs()), move |bounds, window, _| {
-+                let at = Place::of(measure, cover, bounds).rect(sign.x - sign.w * wide / 2.0, sign.y, sign.w * wide, sign.h);
++                let at = frame.on(bounds).rect(sign.x - sign.w * wide / 2.0, sign.y, sign.w * wide, sign.h);
 +                draw(&file, bounds, at, window);
 +            }));
 +        }
 +        let view = sky.clone();
-+        el = el.child(sheet(1.0, move |bounds, window, _| cars(&view, t, Place::of(measure, cover, bounds), window)));
++        el = el.child(sheet(1.0, move |bounds, window, _| cars(&view, t, frame.on(bounds), window)));
 +    }
 +    if let Some(front) = &sky.front {
 +        el = el.child(whole(front, 1.0));
@@ -4718,15 +4858,27 @@ index 0000000..89a294d
 +            let (radius, grain, seed) = (glass.radius(t), glass.noise(t), (t * 15.0) as u64 as u32);
 +            el = el.child(sheet(1.0, move |bounds, window, _| window.paint_backdrop(bounds, px(radius), grain, seed, px(0.0))));
 +        }
++        if let Some(line) = sky.scanline
++            && let Some(k) = line.way(t)
++        {
++            el = el.child(sheet(1.0, move |bounds, window, _| {
++                let one = 1.0 / window.scale_factor();
++                let tall = px(line.height * one);
++                // In from above the window and out below it.
++                let top = bounds.origin.y - tall + (bounds.size.height + tall) * k;
++                let band = Bounds::new(point(bounds.origin.x, top), size(bounds.size.width, tall));
++                window.paint_backdrop(band.intersect(&bounds), px(0.0), 0.0, 0, px(-line.spread * one));
++            }));
++        }
 +    }
 +    el
 +}
 diff --git a/src/window/weather/figure.rs b/src/window/weather/figure.rs
 new file mode 100644
-index 0000000..17254ea
+index 0000000..7f2faaf
 --- /dev/null
 +++ b/src/window/weather/figure.rs
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,601 @@
 +// Michael Susha aka Pirog, 2026
 +//! Figures engraved in a horizontal line screen, as on the paper under them:
 +//! solids that come round in turn, each turning a little while it stands and
@@ -4767,6 +4919,17 @@ index 0000000..17254ea
 +    /// Figures in turn: "ring", "cube", "knot", "mobius", "rhombus", "sphere".
 +    pub order: Vec<String>,
 +    pub caption: Option<Caption>,
++    /// The window's edges the figure holds to (see `Frame`).
++    pub anchor: [f32; 2],
++    /// Strength of the screen's faint rules across the whole window, on the
++    /// figure's own rows.
++    pub rules: f32,
++    /// Dashed centre lines through the figure.
++    pub cross: bool,
++    /// A ruled scale from one place along the foot to another, `[from, to, y]`:
++    /// its start holds to the middle and its end to the right, so it spans
++    /// whatever opens between them.
++    pub ruler: Option<[f32; 3]>,
 +}
 +
 +#[derive(Deserialize, Clone)]
@@ -4792,6 +4955,10 @@ index 0000000..17254ea
 +            dispersion: 3.0,
 +            order: ["ring", "cube", "knot", "mobius", "rhombus", "sphere"].map(String::from).to_vec(),
 +            caption: None,
++            anchor: [1.0, 0.5],
++            rules: 0.0,
++            cross: false,
++            ruler: None,
 +        }
 +    }
 +}
@@ -5182,9 +5349,10 @@ index 0000000..17254ea
 +const RIGHT: [&str; 6] = ["Δ 0.{100-999}  λ {100-900}", "N {10-89}  E {100-179}", "K {10-99}  μ 0.{10-99}", "{h4} : {h4}", "T+{1000-9999}", "≈ {10-99}.{100-999}"];
 +
 +/// Readings that mean nothing in particular, typed in over one another.
-+fn caption(c: &Caption, t: f64, s: f32, place: Place, window: &mut Window, cx: &mut App) {
++fn caption(c: &Caption, t: f64, s: f32, measure: [f32; 2], sheet: Place, window: &mut Window, cx: &mut App) {
 +    const NOISE: &[u8] = b"#/\\|=+*<>01";
 +    for (side, at, readings, lag) in [(0u32, c.left, &LEFT[..], 0.0), (1, c.right, &RIGHT[..], 0.5)] {
++        let place = sheet.pinned(super::held(at[0] / measure[0], at[1] / measure[1]));
 +        let turn = t / f64::from(c.every.max(2.0)) + lag;
 +        let age = (turn.fract() * f64::from(c.every.max(2.0))) as f32;
 +        let seed = (turn as u64 as u32).wrapping_mul(2_654_435_761) ^ side;
@@ -5209,7 +5377,58 @@ index 0000000..17254ea
 +    }
 +}
 +
-+pub(super) fn paint(e: &Engraving, t: f64, measure: [f32; 2], place: Place, window: &mut Window, cx: &mut App) {
++/// The screen's rules over the whole window and the dashed centre lines.
++fn ground(e: &Engraving, s: f32, place: Place, bounds: Bounds<Pixels>, window: &mut Window) {
++    let pitch = e.pitch.max(4.0) * s;
++    window.paint_layer(|window| {
++        if e.rules > 0.0 {
++            let mut y = place.top - ((place.top - f32::from(bounds.origin.y)) / pitch).floor() * pitch;
++            while y < f32::from(bounds.bottom()) {
++                window.paint_quad(fill(Bounds::new(point(bounds.origin.x, px(y)), size(bounds.size.width, px(1.0))), tint(0x78787a, e.rules)));
++                y += pitch;
++            }
++        }
++        if e.cross {
++            let (mid_x, mid_y) = (place.left + e.x * s, place.top + e.y * s);
++            let reach = (e.r + 40.0) * s;
++            let mut at = -reach;
++            while at < reach {
++                for (x, y, w, h) in [(mid_x + at, mid_y, 9.0 * s, 1.0), (mid_x, mid_y + at, 1.0, 9.0 * s)] {
++                    window.paint_quad(fill(Bounds::new(point(px(x), px(y)), size(px(w), px(h))), tint(0xa09e98, 0.3)));
++                }
++                at += 15.0 * s;
++            }
++        }
++    });
++}
++
++/// The scale along the foot, numbered every twentieth tick.
++fn ruler([from, to, y]: [f32; 3], s: f32, measure: [f32; 2], sheet: Place, window: &mut Window, cx: &mut App) {
++    let at = |x: f32, ax: f32| sheet.pinned([ax, 1.0]).at(x / measure[0], y / measure[1]);
++    let (start, end) = (at(from, 0.5), at(to, 1.0));
++    let step = (measure[0] * 0.005 * s).max(3.0);
++    let ink = tint(0xa09e98, 0.3);
++    let mark = |window: &mut Window, x: Pixels, tall: f32| window.paint_quad(fill(Bounds::new(point(x, start.y), size(px(1.0), px(tall * s))), ink));
++    window.paint_quad(fill(Bounds::new(start, size(end.x - start.x, px(1.0))), ink));
++    let count = (f32::from(end.x - start.x) / step) as u32;
++    for i in 0..=count {
++        let x = start.x + px(i as f32 * step);
++        mark(window, x, if i % 10 == 0 { 16.0 } else { 7.0 });
++        if i % 20 == 0 {
++            let text = format!("{:03}", i * 5);
++            let run = TextRun { len: text.len(), font: font("Consolas"), color: ink, background_color: None, underline: None, strikethrough: None };
++            let line = window.text_system().shape_line(text.into(), px(14.0 * s), &[run], None);
++            let _ = line.paint(point(x - line.width / 2.0, start.y + px(20.0 * s)), px(18.0 * s), TextAlign::Left, None, window, cx);
++        }
++    }
++}
++
++pub(super) fn paint(e: &Engraving, t: f64, measure: [f32; 2], sheet: Place, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
++    let place = sheet.pinned(e.anchor);
++    ground(e, sheet.width / measure[0], place, bounds, window);
++    if let Some(span) = e.ruler {
++        ruler(span, sheet.width / measure[0], measure, sheet, window, cx);
++    }
 +    thread_local! { static PLATE: RefCell<Option<(f64, Rc<Vec<Ribbon>>)>> = const { RefCell::new(None) }; }
 +    // Cut anew for every frame, at the frame's own time, so that it glides.
 +    let plate = PLATE.with_borrow_mut(|plate| match plate {
@@ -5242,11 +5461,23 @@ index 0000000..17254ea
 +    }
 +    // The colors are parted for the whole figure at once, in one pass.
 +    if e.dispersion > 0.0 {
-+        let area = place.rect((e.x - e.r) / measure[0], (e.y - e.r) / measure[1], 2.0 * e.r / measure[0], 2.0 * e.r / measure[1]);
++        // Only as far as the figure reaches, not to cut through what is beside it.
++        let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
++        for ribbon in plate.iter() {
++            for p in &ribbon.points {
++                low = [low[0].min(p[0]), low[1].min(ribbon.y - p[1])];
++                high = [high[0].max(p[0]), high[1].max(ribbon.y + p[1])];
++            }
++        }
++        if low[0] > high[0] {
++            return;
++        }
++        let edge = e.dispersion;
++        let area = Bounds::from_corners(at(low[0] - edge, low[1]), at(high[0] + edge, high[1]));
 +        window.paint_backdrop(area, px(0.0), 0.0, 0, px(e.dispersion * s));
 +    }
 +    if let Some(c) = &e.caption {
-+        caption(c, t, s, place, window, cx);
++        caption(c, t, s, measure, sheet, window, cx);
 +    }
 +}
 diff --git a/src/window/weather/herd.rs b/src/window/weather/herd.rs
@@ -5460,10 +5691,10 @@ index 0000000..6054765
 +}
 diff --git a/src/window/weather/stage.rs b/src/window/weather/stage.rs
 new file mode 100644
-index 0000000..1eb53fb
+index 0000000..ca8adf4
 --- /dev/null
 +++ b/src/window/weather/stage.rs
-@@ -0,0 +1,589 @@
+@@ -0,0 +1,628 @@
 +// Michael Susha aka Pirog, 2026
 +//! The live backdrop: a screen that keeps redrawing itself as something else.
 +//! Scenes come round in turn - drawings of scan lines (a tower, a circuit, a
@@ -5522,6 +5753,7 @@ index 0000000..1eb53fb
 +}
 +
 +/// Draws in picture px onto the window, torn bands and all.
++#[derive(Clone, Copy)]
 +struct Pen<'a> {
 +    place: Place,
 +    /// Screen px in a picture px.
@@ -5554,6 +5786,16 @@ index 0000000..1eb53fb
 +        let sy = self.place.top + y * self.s;
 +        let dx = thrown(self.bands, (sy - self.place.top) / self.place.height) * self.place.width;
 +        point(px(self.place.left + x * self.s + dx), px(sy))
++    }
++
++    /// Picture px of window left over beside and below the design.
++    fn spare(&self) -> (f32, f32) {
++        (self.place.spare.0 / self.s, self.place.spare.1 / self.s)
++    }
++
++    /// Held to an edge of the window: 0 near, 0.5 middle, 1 far.
++    fn pinned(&self, ax: f32, ay: f32) -> Self {
++        Pen { place: self.place.pinned([ax, ay]), ..*self }
 +    }
 +
 +    /// Many quads under one draw order: ordering them one by one is most of
@@ -5614,7 +5856,7 @@ index 0000000..1eb53fb
 +
 +/// A skyline in dots going past, `layer` of three: further ones slower,
 +/// smaller and fainter.
-+fn skyline(pen: &Pen, window: &mut Window, t: f64, layer: u32, strength: f32) {
++fn skyline(pen: &Pen, window: &mut Window, t: f64, layer: u32, strength: f32, wider: f32) {
 +    let i = layer as usize;
 +    let (speed, foot, a, scale) = ([6.0, 13.0, 27.0][i], [1090.0, 1230.0, 1400.0][i], [0.2, 0.34, 0.55][i] * strength, [0.6, 0.8, 1.0][i]);
 +    let slot = 190.0 * scale;
@@ -5622,8 +5864,8 @@ index 0000000..1eb53fb
 +    let first = (gone / f64::from(slot)) as u32;
 +    let back = (gone - f64::from(first) * f64::from(slot)) as f32;
 +    let (step, r) = (10.0, 3.4 * scale + 0.6);
-+    pen.dots(window, (340.0, foot), (2240.0, foot), 12.0, r, pen.ink, a * 0.8);
-+    for n in 0..(1960.0 / slot) as u32 + 2 {
++    pen.dots(window, (340.0, foot), (2240.0 + wider, foot), 12.0, r, pen.ink, a * 0.8);
++    for n in 0..((1960.0 + wider) / slot) as u32 + 2 {
 +        let id = first + n + layer * 9973;
 +        let x = 340.0 - back + n as f32 * slot;
 +        let kind = chance(id, 1);
@@ -5733,15 +5975,17 @@ index 0000000..1eb53fb
 +
 +fn city(pen: &Pen, window: &mut Window, cx: &mut App, data: &Data) {
 +    let t = data.t;
-+    pen.layer(window, |window| mountain(pen, window, t, 1.0));
++    let (wider, _) = pen.spare();
++    let (hill, street, corner) = (pen.pinned(1.0, 1.0), pen.pinned(0.0, 1.0), pen.pinned(0.0, 0.0));
++    hill.layer(window, |window| mountain(&hill, window, t, 1.0));
 +    for layer in 0..3 {
-+        pen.layer(window, |window| skyline(pen, window, t, layer, 1.0));
++        street.layer(window, |window| skyline(&street, window, t, layer, 1.0, wider));
 +    }
-+    district(pen, window, cx, data, 1.0);
-+    pen.layer(window, |window| word(pen, window, 560.0, 230.0, 9.0, pen.ink, 0.3, "NEO-TOKYO"));
++    district(&pen.pinned(0.5, 0.5), window, cx, data, 1.0);
++    corner.layer(window, |window| word(&corner, window, 560.0, 230.0, 9.0, corner.ink, 0.3, "NEO-TOKYO"));
 +    let place = format!("SECTOR {:02}  35.{}N  139.{}E", rare(t, 23.0, 5, 1, 24), rare(t, 9.0, 6, 6000, 6999), rare(t, 11.0, 7, 6000, 7999));
-+    pen.text(window, cx, 560.0, 320.0, 22.0, pen.ink, 0.36, &place);
-+    log(pen, window, cx, data, 560.0, 390.0, 3, 0.22);
++    corner.text(window, cx, 560.0, 320.0, 22.0, corner.ink, 0.36, &place);
++    log(&corner, window, cx, data, 560.0, 390.0, 3, 0.22);
 +}
 +
 +// ---------------------------------------------------------------- dot type
@@ -5835,6 +6079,14 @@ index 0000000..1eb53fb
 +
 +fn feed(pen: &Pen, window: &mut Window, cx: &mut App, data: &Data) {
 +    let t = data.t;
++    // The menu holds left, the journal and the herd right; on a wide screen the
++    // district turns between them.
++    let (wider, _) = pen.spare();
++    let (right_top, right_foot, left_foot) = (pen.pinned(1.0, 0.0), pen.pinned(1.0, 1.0), pen.pinned(0.0, 1.0));
++    if wider > 500.0 {
++        district(&pen.pinned(0.5, 0.5), window, cx, data, 0.9);
++    }
++    let pen = &pen.pinned(0.0, 0.0);
 +    pen.layer(window, |window| headline(pen, window, t, 560.0, 230.0, 17.0));
 +    pen.text(window, cx, 560.0, 380.0, 26.0, pen.ink, 0.36, "ハーダー　エージェント・システムズ");
 +
@@ -5855,8 +6107,9 @@ index 0000000..1eb53fb
 +        pen.text(window, cx, 570.0, y, 26.0, hex, if here { 0.55 } else { 0.3 }, &line);
 +    }
 +
-+    log(pen, window, cx, data, 1270.0, 470.0, 14, 0.32);
-+    graph(pen, window, cx, data, 560.0, 1230.0);
++    log(&right_top, window, cx, data, 1270.0, 470.0, 14, 0.32);
++    graph(&left_foot, window, cx, data, 560.0, 1230.0);
++    let pen = &right_foot;
 +
 +    // memory in cells, and the herd as a block of them
 +    let used = (data.load.mem * 30.0).round() as u32;
@@ -5884,6 +6137,17 @@ index 0000000..1eb53fb
 +/// memory on the ruler, a line of readings and, now and then, a status block.
 +fn instruments(pen: &Pen, window: &mut Window, cx: &mut App, data: &Data, smooth: f32, block: bool) {
 +    let t = data.t;
++    let (side, low, high, corner) = (pen.pinned(1.0, 0.5), pen.pinned(0.5, 1.0), pen.pinned(0.5, 0.0), pen.pinned(1.0, 1.0));
++    // corner brackets, one to each corner of the window
++    for (px, py, ax, ay) in [(446.0, 88.0, 0.0, 0.0), (1980.0, 88.0, 1.0, 0.0), (446.0, 1445.0, 0.0, 1.0), (1980.0, 1445.0, 1.0, 1.0)] {
++        let pen = pen.pinned(ax, ay);
++        let (dx, dy) = (if ax == 0.0 { 1.0 } else { -1.0 }, if ay == 0.0 { 1.0f32 } else { -1.0 });
++        let rule = |window: &mut Window, x: f32, y: f32, w: f32, h: f32| pen.rect(window, x.min(x + w), y.min(y + h), w.abs().max(2.0), h.abs().max(2.0), pen.ink, 0.36);
++        rule(window, px, py, dx * 84.0, 0.0);
++        rule(window, px, py, 0.0, dy * 76.0);
++        rule(window, px + dx * 34.0, py + dy * 30.0, 0.0, dy * 82.0);
++    }
++    let pen = &side;
 +    let (x, top, foot) = (2090.0, 300.0, 900.0);
 +    for i in 0..=20 {
 +        let y = top + (foot - top) * i as f32 / 20.0;
@@ -5896,6 +6160,7 @@ index 0000000..1eb53fb
 +    pen.rect(window, x - 62.0, needle, 96.0, 3.0, pen.accent, 0.5);
 +    pen.text(window, cx, x - 130.0, needle - 14.0, 20.0, pen.accent, 0.45, &format!("CPU {:>2}", (smooth * 100.0) as u32));
 +
++    let pen = &low;
 +    let (cx0, y) = (1240.0, 1440.0);
 +    for i in -24i32..=24 {
 +        let tall = if i % 8 == 0 { 16.0 } else { 7.0 };
@@ -5905,11 +6170,13 @@ index 0000000..1eb53fb
 +    pen.rect(window, mark - 5.0, y - 40.0, 11.0, 34.0, pen.ink, 0.5);
 +    pen.text(window, cx, mark + 14.0, y - 44.0, 18.0, pen.ink, 0.4, &format!("MEM {}", (data.load.mem * 100.0) as u32));
 +
++    let pen = &high;
 +    let (h, m, s) = data.load.clock;
 +    let line = format!("{h:02}:{m:02}:{s:02}    HERD {}/{}    NODE_{:02}    LOG_{:04}", data.herd.working(), data.herd.agents.len(), rare(t, 31.0, 8, 1, 64), data.herd.logged);
 +    pen.text(window, cx, 900.0, 58.0, 20.0, pen.ink, 0.34, &line);
 +
 +    // the status block, typed in for a while
++    let pen = &corner;
 +    let age = (t % 26.0) as f32;
 +    if block && age < 10.0 {
 +        let (left, top) = (1775.0, 960.0);
@@ -5938,6 +6205,8 @@ index 0000000..1eb53fb
 +// ---------------------------------------------------------------- the stage
 +
 +fn scene(name: &str, pen: &Pen, window: &mut Window, cx: &mut App, data: &Data) {
++    let (wider, _) = pen.spare();
++    let (corner, street) = (pen.pinned(0.0, 0.0), pen.pinned(0.0, 1.0));
 +    match name {
 +        "city" => city(pen, window, cx, data),
 +        "feed" => feed(pen, window, cx, data),
@@ -5946,13 +6215,14 @@ index 0000000..1eb53fb
 +        "station" => drawings::station(pen, window, cx, data, 1.0),
 +        "mix" => {
 +            drawings::tower(pen, window, cx, data, 0.6);
-+            pen.layer(window, |window| skyline(pen, window, data.t, 1, 0.8));
-+            pen.layer(window, |window| skyline(pen, window, data.t, 2, 0.8));
-+            log(pen, window, cx, data, 560.0, 230.0, 8, 0.28);
++            for layer in 1..3 {
++                street.layer(window, |window| skyline(&street, window, data.t, layer, 0.8, wider));
++            }
++            log(&corner, window, cx, data, 560.0, 230.0, 8, 0.28);
 +        }
 +        _ => {
 +            drawings::tower(pen, window, cx, data, 1.0);
-+            log(pen, window, cx, data, 470.0, 230.0, 6, 0.26);
++            log(&corner, window, cx, data, 470.0, 230.0, 6, 0.26);
 +        }
 +    }
 +}
@@ -6055,10 +6325,10 @@ index 0000000..1eb53fb
 +}
 diff --git a/src/window/weather/stage/drawings.rs b/src/window/weather/stage/drawings.rs
 new file mode 100644
-index 0000000..5a0508c
+index 0000000..7faf440
 --- /dev/null
 +++ b/src/window/weather/stage/drawings.rs
-@@ -0,0 +1,607 @@
+@@ -0,0 +1,698 @@
 +// Michael Susha aka Pirog, 2026
 +//! The drawings of the stage: things built of line screens and contours - a
 +//! tower, a circuit board, a floor plan, a station of rings. Each is put
@@ -6188,16 +6458,24 @@ index 0000000..5a0508c
 +    let mut build = Build::new(data);
 +    let mut lines = Strokes::default();
 +
++    // The tower holds to the right and the foot, the far blocks to the left;
++    // what opens between them on a wide screen fills with more blocks.
++    let (wider, _) = pen.spare();
++    let (left, plate) = (pen.pinned(0.0, 1.0), pen.pinned(1.0, 0.0));
++    let pen = &pen.pinned(1.0, 1.0);
++    let mut far = Strokes::default();
 +    // far blocks, drifting a little against the near
 +    let sway = ((t % 3600.0) as f32 * TAU / 53.0).sin() * 30.0;
-+    for (x, w, top) in [(520.0, 90.0, 1050.0), (650.0, 150.0, 880.0), (840.0, 70.0, 1150.0), (930.0, 60.0, 760.0)] {
++    let filling = (0..(wider / 175.0) as u32).map(|k| (1010.0 + k as f32 * 175.0, 55.0 + 85.0 * chance(k, 61), 720.0 + 480.0 * chance(k, 62)));
++    for (x, w, top) in [(520.0, 90.0, 1050.0), (650.0, 150.0, 880.0), (840.0, 70.0, 1150.0), (930.0, 60.0, 760.0)].into_iter().chain(filling) {
 +        let s = build.next() * strength;
 +        let x = x + sway;
 +        let block = [(x, FOOT), (x, top), (x + w, top), (x + w, FOOT)];
-+        hatch(pen, window, &block, (22.0, 2.5, false), ink, 0.12 * s);
-+        lines.path(1.2, ink, 0.18 * s, &block, false);
-+        lines.add(1.2, ink, 0.18 * s, [(x + w / 2.0, top), (x + w / 2.0, top - 60.0)]);
++        hatch(&left, window, &block, (22.0, 2.5, false), ink, 0.12 * s);
++        far.path(1.2, ink, 0.18 * s, &block, false);
++        far.add(1.2, ink, 0.18 * s, [(x + w / 2.0, top), (x + w / 2.0, top - 60.0)]);
 +    }
++    far.draw(&left, window);
 +
 +    let mut bottom = FOOT;
 +    for (i, &(half, tall, pitch, weight)) in TIERS.iter().enumerate() {
@@ -6287,9 +6565,9 @@ index 0000000..5a0508c
 +    }
 +    lines.draw(pen, window);
 +    if s > 0.0 {
-+        pen.text(window, cx, 1120.0, 236.0, 24.0, ink, 0.42 * s, "ARCOLOGY 07");
++        plate.text(window, cx, 1120.0, 236.0, 24.0, ink, 0.42 * s, "ARCOLOGY 07");
 +        let line = format!("LIFTS {:02}  LOAD {}%", 2 + data.herd.working().min(6), (data.load.cpu * 100.0) as u32);
-+        pen.text(window, cx, 1120.0, 272.0, 18.0, ink, 0.34 * s, &line);
++        plate.text(window, cx, 1120.0, 272.0, 18.0, ink, 0.34 * s, &line);
 +    }
 +}
 +
@@ -6337,11 +6615,18 @@ index 0000000..5a0508c
 +    let (t, ink, accent) = (data.t, pen.ink, pen.accent);
 +    let busy = |chip: usize| data.herd.agents.get(chip).is_some_and(|a| a.status == "working");
 +    let mut build = Build::new(data);
++    // The board takes the window's shape: parts right of 1000 go with the right
++    // edge, the lower with the foot, and the traces between grow.
++    let (wider, taller) = pen.spare();
++    let mx = |x: f32| if x < 1000.0 { x } else { x + wider };
++    let my = |y: f32| if y < 500.0 { y } else if y > 1100.0 { y + taller } else { y + taller / 2.0 };
++    let tracks: Vec<Vec<P>> = BUSES.iter().map(|bus| bus.0.iter().map(|&(x, y)| (mx(x), my(y))).collect()).collect();
 +
 +    let mut traces = Strokes::default();
 +    let mut shown = [0.0; BUSES.len()];
 +    let mut vias = Vec::new();
-+    for (i, &(track, count, step, width, _)) in BUSES.iter().enumerate() {
++    for (i, &(_, count, step, width, _)) in BUSES.iter().enumerate() {
++        let track = &tracks[i];
 +        let s = build.next() * strength;
 +        shown[i] = s;
 +        for k in 0..count {
@@ -6358,7 +6643,8 @@ index 0000000..5a0508c
 +        for &((x, y), s) in &vias {
 +            pen.dot(window, x, y, 9.0, ink, 0.4 * s);
 +        }
-+        for (i, &(track, count, step, width, chip)) in BUSES.iter().enumerate() {
++        for (i, &(_, count, step, width, chip)) in BUSES.iter().enumerate() {
++            let track = &tracks[i];
 +            if shown[i] <= 0.0 {
 +                continue;
 +            }
@@ -6383,15 +6669,17 @@ index 0000000..5a0508c
 +        for k in 0..12usize {
 +            let load = history.len().checked_sub(12 - k).map_or(0.0, |i| history[i]);
 +            let (x, tall) = (690.0 + k as f32 * 34.0, 24.0 + 170.0 * load);
-+            pen.rect(window, x, 700.0 - tall, 22.0, tall, accent, 0.09 * s);
-+            pen.rect(window, x, 700.0 - tall, 22.0, 4.0, accent, 0.5 * s);
-+            pen.rect(window, x, 706.0, 22.0, 6.0, ink, 0.3 * s);
++            let foot = my(700.0);
++            pen.rect(window, x, foot - tall, 22.0, tall, accent, 0.09 * s);
++            pen.rect(window, x, foot - tall, 22.0, 4.0, accent, 0.5 * s);
++            pen.rect(window, x, foot + 6.0, 22.0, 6.0, ink, 0.3 * s);
 +        }
 +    });
 +
 +    let mut edges = Strokes::default();
 +    let mut names = Vec::new();
 +    for (i, &(x, y, w, h)) in CHIPS.iter().enumerate() {
++        let (x, y) = (mx(x), my(y));
 +        let s = build.next() * strength;
 +        if s <= 0.0 {
 +            continue;
@@ -6413,7 +6701,7 @@ index 0000000..5a0508c
 +    }
 +    // the core, its die inside
 +    let s = build.next() * strength;
-+    let (x, y, w) = (1480.0, 560.0, 340.0);
++    let (x, y, w) = (mx(1480.0), my(560.0), 340.0);
 +    if s > 0.0 {
 +        pen.rect(window, x, y, w, w, pen.paper, 0.95);
 +        hatch(pen, window, &boxed(x, y, w, w), (9.0, 3.5, false), ink, 0.2 * s);
@@ -6433,6 +6721,21 @@ index 0000000..5a0508c
 +            }
 +        });
 +        names.push((x, y - 50.0, "HERDR-CORE".to_string(), ink, s));
++    }
++    // What the stretch opens up takes memory sticks, filled as memory is.
++    if wider > 420.0 {
++        let s = build.next() * strength;
++        for k in 0..4u32 {
++            let (x, y) = (1080.0 + wider * 0.22 + k as f32 * 96.0, my(820.0));
++            if s <= 0.0 {
++                continue;
++            }
++            pen.rect(window, x, y, 54.0, 250.0, pen.paper, 0.95);
++            let full = (data.load.mem * 4.0 - k as f32).clamp(0.0, 1.0);
++            hatch(pen, window, &boxed(x, y + 250.0 * (1.0 - full), 54.0, 250.0 * full), (10.0, 3.5, false), ink, 0.24 * s);
++            edges.path(2.0, ink, 0.42 * s, &boxed(x, y, 54.0, 250.0), true);
++            names.push((x, y + 262.0, format!("M{k}"), ink, s));
++        }
 +    }
 +    edges.draw(pen, window);
 +    for (x, y, name, hex, s) in names {
@@ -6466,6 +6769,11 @@ index 0000000..5a0508c
 +    let mut build = Build::new(data);
 +    let mut walls = Strokes::default();
 +    let mut names = Vec::new();
++    let (wider, _) = pen.spare();
++    if wider > 500.0 {
++        floors(&pen.pinned(0.5, 0.5), window, cx, data, strength);
++    }
++    let pen = &pen.pinned(1.0, 0.5);
 +
 +    let s = build.next() * strength;
 +    let outer = [(860.0, 300.0), (1500.0, 300.0), (1500.0, 420.0), (2060.0, 420.0), (2120.0, 480.0), (2120.0, 1240.0), (1980.0, 1380.0), (860.0, 1380.0)];
@@ -6567,6 +6875,29 @@ index 0000000..5a0508c
 +    });
 +}
 +
++/// The building's floors one over another, the one drawn beside it lit.
++fn floors(pen: &Pen, window: &mut Window, cx: &mut App, data: &Data, strength: f32) {
++    let (t, ink, accent) = (data.t, pen.ink, pen.accent);
++    let mut build = Build::new(data);
++    let mut lines = Strokes::default();
++    for level in 0..6u32 {
++        let s = build.next() * strength;
++        let y = 1180.0 - level as f32 * 150.0;
++        let slab = [(640.0, y), (900.0, y - 70.0), (1180.0, y), (920.0, y + 70.0)];
++        let here = level == 2;
++        let beat = 0.22 + 0.08 * ((t * 2.0).sin() as f32);
++        hatch(pen, window, &slab, (9.0, 3.0, false), if here { accent } else { ink }, if here { beat } else { 0.11 } * s);
++        lines.path(1.6, if here { accent } else { ink }, 0.34 * s, &slab, true);
++        if s > 0.0 {
++            pen.text(window, cx, 540.0, y - 14.0, 20.0, ink, 0.4 * s, &format!("L{:02}", level + 1));
++        }
++    }
++    for x in [640.0, 1180.0] {
++        lines.add(1.0, ink, 0.2 * build.next() * strength, [(x, 1180.0), (x, 430.0)]);
++    }
++    lines.draw(pen, window);
++}
++
 +// ---------------------------------------------------------------- the station
 +
 +/// A station of rings turning about a core, seen face on; modules on the outer
@@ -6583,6 +6914,12 @@ index 0000000..5a0508c
 +    };
 +    let mut build = Build::new(data);
 +    let mut lines = Strokes::default();
++    let (wider, _) = pen.spare();
++    let title = pen.pinned(0.0, 0.0);
++    if wider > 500.0 {
++        orbit(&pen.pinned(0.5, 0.5), window, cx, data, strength);
++    }
++    let pen = &pen.pinned(1.0, 0.5);
 +
 +    let s = build.next() * strength;
 +    let core: Vec<P> = (0..8).map(|i| polar(112.0, turn(0.12) + TAU * i as f32 / 8.0)).collect();
@@ -6661,13 +6998,37 @@ index 0000000..5a0508c
 +        for (x, y, name, working) in names {
 +            pen.text(window, cx, x.min(1980.0), y, 20.0, if working { accent } else { ink }, 0.44 * s, &name);
 +        }
-+        pen.text(window, cx, 640.0, 250.0, 24.0, ink, 0.42 * s, "STATION  YOMI-03");
++        title.text(window, cx, 640.0, 250.0, 24.0, ink, 0.42 * s, "STATION  YOMI-03");
 +        let line = format!("SPIN {:.2} rpm   CORE {}%", 0.9 + data.load.cpu, (data.load.cpu * 100.0) as u32);
-+        pen.text(window, cx, 640.0, 286.0, 18.0, ink, 0.34 * s, &line);
++        title.text(window, cx, 640.0, 286.0, 18.0, ink, 0.34 * s, &line);
 +    }
 +}
++
++/// Where the station is on its way round: a track over a world in wire, a mark
++/// for every agent running along it.
++fn orbit(pen: &Pen, window: &mut Window, cx: &mut App, data: &Data, strength: f32) {
++    const C: P = (900.0, 840.0);
++    let (t, ink, accent) = (data.t, pen.ink, pen.accent);
++    let mut lines = Strokes::default();
++    let ring = |rx: f32, ry: f32| (0..64).map(|i| (C.0 + rx * (TAU * i as f32 / 64.0).cos(), C.1 + ry * (TAU * i as f32 / 64.0).sin())).collect::<Vec<P>>();
++    lines.path(1.4, ink, 0.3 * strength, &ring(210.0, 210.0), true);
++    for k in 1..4 {
++        let turn = ((t * 0.12 + f64::from(k) * 0.9) % f64::from(TAU)) as f32;
++        lines.path(1.0, ink, 0.18 * strength, &ring(210.0 * turn.cos().abs().max(0.05), 210.0), true);
++        lines.path(1.0, ink, 0.14 * strength, &ring((210.0f32.powi(2) - (k as f32 * 55.0).powi(2)).sqrt(), 14.0).iter().map(|p| (p.0, p.1 + k as f32 * 55.0 - 110.0)).collect::<Vec<P>>(), true);
++    }
++    lines.path(1.2, accent, 0.3 * strength, &ring(340.0, 120.0), true);
++    lines.draw(pen, window);
++    pen.layer(window, |window| {
++        for i in 0..data.herd.agents.len().clamp(1, 8) {
++            let a = ((t * 0.16 + i as f64 * 0.79) % f64::from(TAU)) as f32;
++            pen.dot(window, C.0 + 340.0 * a.cos(), C.1 + 120.0 * a.sin(), 15.0, accent, 0.7 * strength);
++        }
++    });
++    pen.text(window, cx, 690.0, 1090.0, 20.0, ink, 0.4 * strength, "ORBIT TRACK  //  LOW");
++}
 diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
-index 824c821..a0bc560 100644
+index 824c821..5b3694c 100644
 --- a/vendor/PATCHES.md
 +++ b/vendor/PATCHES.md
 @@ -18,12 +18,12 @@ To upgrade a crate later, import the new pristine tarball and replay only the `f
@@ -6689,7 +7050,7 @@ index 824c821..a0bc560 100644
  | G11 | `fix(vendor): add KeyBinding::load_with_dummy_mapper` *(Stage 2c Round 3/4)* | Adds `KeyBinding::load_with_dummy_mapper(..., os)` (`src/keymap/binding.rs`) and test-only `App::set_key_equivalent_mapper` (`src/app.rs`) so `keys.json` and mod `cx.bind_keys()` keep using `DummyKeyboardMapper` instead of `cx.keyboard_mapper()`. | Prevents `WindowsKeyboardMapper` from rewriting shifted digit/punctuation bindings (`ctrl-shift-/`, `ctrl-shift-2`) that previously did not fire or logged warnings on Windows. | **Missing** (`0.3.14` `KeyBinding::load` always uses `cx.keyboard_mapper()`). | `cargo test --locked -p herdr-app keys_parse_uses_dummy_mapper` + `cargo test --locked -p herdr-shell mod_bind_keys_uses_dummy_mapper` | Herdr explicitly opts into layout-mapped Windows bindings. |
  | G12 | `fix(vendor): add Window::refresh_view_in_prepaint` *(orig `7cefd73`)* | Adds `Window::refresh_view_in_prepaint(entity)` (`src/window.rs`), asserting prepaint phase and marking a cached view dirty before it prepaints in the current draw. | Lets `AppWindow` (`src/window.rs`) carry alternate-screen terminal backgrounds into pane header mods in the same frame without a one-frame lag. | **Missing**. | `cargo test --locked -p herdr-app pane_background` | Upstream exposes an in-prepaint view invalidation helper. |
  | G13 | `fix(vendor): dismiss hover tooltips on mouse press` *(orig `8f8b591`)* | Adds `ActiveTooltip::SuppressedUntilExit` and passes `hitbox.bounds` to `register_tooltip_mouse_handlers` (`src/elements/div.rs`, `src/elements/text.rs`) so a capture-phase `MouseDownEvent` cancels pending or non-hoverable tooltips and suppresses them until the pointer leaves the element or exits the window. | Clicking a toggle button (e.g. sidebar fold) must cancel its pending pre-click tooltip instead of showing the stale label after the state flips. | **Missing**. | `cargo test --locked -p herdr-shell a_click_cancels_the_pending_native_tooltip` | Upstream cancels pending hover tooltips on mouse press and suppresses them until pointer exit. |
-+| G14 | `fix(vendor): blur and grain the backdrop on request` | Adds `Window::paint_backdrop` and `Quad::backdrop` (`src/window.rs`, `src/scene.rs`): a marker quad asking the renderer to blur and noise everything painted below it, or part its red from blue. Other renderers draw nothing for it. | A live backdrop behind terminal text must be blurred without blurring the text. | **Missing**. | Screenshot of a `glass` sky on Windows. | Upstream gains a backdrop blur primitive. |
++| G14 | `fix(vendor): blur and grain the backdrop on request` | Adds `Window::paint_backdrop` and `Quad::backdrop` (`src/window.rs`, `src/scene.rs`): a marker quad asking the renderer to blur and noise everything painted below it, or part its red from blue. Other renderers draw nothing for it. | A live backdrop behind terminal text must be blurred without blurring the text. | **Missing**. | Screenshot of a `glass` sky on Windows. | Upstream gains a backdrop blur primitive. A negative `spread` draws a soft scanline. |
  
  ---
  
@@ -6697,7 +7058,7 @@ index 824c821..a0bc560 100644
  | Win4 | `fix(vendor): return None from DirectWrite glyph_for_char on .notdef` *(orig `4e74668`)* | Returns `None` from `DirectWriteTextSystem::glyph_for_char` when `GetGlyphIndices` yields `0` (`.notdef`) instead of `Some(GlyphId(0))`. *(Updated unit test to `0.3.14` `DirectWriteTextSystem::new()`.)* | Restores missing-glyph icon fallback in Windows terminals (`src/terminal.rs`). | **Missing** (`direct_write.rs:821` still maps `0` to `Some(GlyphId(0))`). | **Stage 2a**: `cargo check --target x86_64-pc-windows-msvc -p gpui-pre-windows --tests` passed.<br>**Stage 2c (Windows VM)**: `cargo test -p gpui-pre-windows missing_characters_have_no_glyph` + inspect missing/fallback terminal icons. | Upstream returns `None` for `.notdef` in `DirectWriteTextSystem::glyph_for_char`. |
  | Win5 | `fix(vendor): implement DirectWriteTextSystem::font_table for terminal metrics` *(orig `738fce4` PR `#795`)* | Implements `DirectWriteTextSystem::font_table` via `IDWriteFontFace::TryGetFontTable`. | Paired with G9 for exact Ghostty terminal cell metrics on Windows. | **Missing**. | **Stage 2c (Windows VM)**: `src/terminal.rs::ghostty_cells_and_clusters_at_fractional_scales` on Windows. | Delete with G9. |
  | Win7 | `fix(vendor): draw translucent plain quads with a tiny shader on Windows` *(orig `9059879` PR `#424`; reshaped in `0.3.14`)* | Adds tiny 2-instruction `plain_quad_vertex`/`plain_quad_fragment` pipeline with `quad_depth(quad_id)` for **translucent** solid unrounded borderless quads, while delegating all **opaque** plain quads to `0.3.14`'s depth-ordered `opaque_quad_pipeline` (both `quad_vertex` and `plain_quad_vertex` cull opaque rectangles). | Preserves software-D3D (WARP) performance on translucent overlays/backgrounds without breaking `0.3.14`'s depth-buffer z-ordering. | **There in another shape (partially subsumed)**: `0.3.14` added `opaque_quad_pipeline` for opaque plain quads + an early `SIMPLE_PRIMITIVE_FLAG` branch inside full `quad_fragment` for translucent plain quads. | **Stage 2a**: `cargo check --target x86_64-pc-windows-msvc -p gpui-pre-windows --tests` (`plain_quad_tests`) passed.<br>**Stage 2c (Windows VM)**: `cargo test -p gpui-pre-windows plain_quad_tests` + benchmark WARP frame time on `#423` reproducer with Win7 vs upstream `SIMPLE_PRIMITIVE_FLAG`, and visually verify translucent overlays, borders, and rounded rects. | **Delete in Stage 2c** if Windows VM WARP benchmarks show `0.3.14` `opaque_quad_pipeline` + `SIMPLE_PRIMITIVE_FLAG` is already equally fast on translucent quads. |
-+| Win8 | `fix(vendor): blur and grain the backdrop on request` | Draws G14's marker: a two-pass Gaussian over the frame so far, noise on the second (`src/directx_renderer.rs`, `src/shaders.hlsl`, `build.rs`); opaque quads after a marker are drawn after it. | Same as G14. | **Missing**. | Screenshot of a `glass` sky on Windows. | With G14. |
++| Win8 | `fix(vendor): blur and grain the backdrop on request` | Draws G14's marker: a two-pass Gaussian over the frame so far, noise on the second (`src/directx_renderer.rs`, `src/shaders.hlsl`, `build.rs`); opaque quads after a marker are drawn after it. | Same as G14. | **Missing**. | Screenshot of a `glass` sky on Windows. | With G14. A negative `spread` draws a soft scanline. |
  
  ---
  
@@ -7088,10 +7449,10 @@ index a723d10..f64ba26 100644
          }
      }
 diff --git a/vendor/gpui-pre-windows/src/shaders.hlsl b/vendor/gpui-pre-windows/src/shaders.hlsl
-index 7ce4492..65f66ec 100644
+index 7ce4492..18944ad 100644
 --- a/vendor/gpui-pre-windows/src/shaders.hlsl
 +++ b/vendor/gpui-pre-windows/src/shaders.hlsl
-@@ -1396,3 +1396,71 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
+@@ -1396,3 +1396,82 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
      color.a *= input.opacity * saturate(0.5 - distance);
      return color;
  }
@@ -7153,6 +7514,17 @@ index 7ce4492..65f66ec 100644
 +        float2 away = (float2(at) - middle) / half_size * backdrop_spread;
 +        color.r = backdrop_at(float2(at) - away).r;
 +        color.b = backdrop_at(float2(at) + away).b;
++    } else if (backdrop_spread < 0.0) {
++        // A scanline: the area is a band, strongest along its middle.
++        float height = float(backdrop_limits.w - backdrop_limits.y + 1);
++        float mask = sin(3.14159265 * saturate((position.y - float(backdrop_limits.y)) / height));
++        mask *= mask;
++        // Mostly sideways: much of a vertical part would split thin
++        // horizontal lines into separate colors.
++        float2 away = float2(1.0, 0.1) * (-backdrop_spread) * mask;
++        color.r = backdrop_at(float2(at) - away).r;
++        color.b = backdrop_at(float2(at) + away).b;
++        color.rgb *= 1.0 + 0.16 * mask;
 +    }
 +    if (backdrop_grain > 0.0) {
 +        uint n = (uint(at.x) * 1597334677u) ^ (uint(at.y) * 3812015801u) ^ (backdrop_seed * 2654435761u);
@@ -7210,17 +7582,19 @@ index cccc924..1037a5a 100644
      fn from(quad: Quad) -> Self {
          Primitive::Quad(quad)
 diff --git a/vendor/gpui-pre/src/window.rs b/vendor/gpui-pre/src/window.rs
-index bbc781a..7bc130d 100644
+index bbc781a..267154c 100644
 --- a/vendor/gpui-pre/src/window.rs
 +++ b/vendor/gpui-pre/src/window.rs
-@@ -5281,6 +5281,26 @@ impl Window {
+@@ -5281,6 +5281,28 @@ impl Window {
          self.insert_quad(quad);
      }
  
 +    /// HERDR: blurs by `radius` all that has been painted below `bounds`, and
 +    /// lays `grain` (0 to 1) of noise from `seed` over it, and parts red from
-+    /// blue by up to `spread` toward the edges. What is painted afterwards
-+    /// stays as it is. Does nothing outside Windows.
++    /// blue by up to `spread` toward the edges. A negative `spread` makes the
++    /// area a soft scanline instead: the colors part most along its middle,
++    /// where it is also a touch lighter. What is painted afterwards stays as it
++    /// is. Does nothing outside Windows.
 +    pub fn paint_backdrop(&mut self, bounds: Bounds<Pixels>, radius: Pixels, grain: f32, seed: u32, spread: Pixels) {
 +        self.invalidator.debug_assert_paint();
 +

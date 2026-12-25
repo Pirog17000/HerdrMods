@@ -45,7 +45,7 @@ git apply path/to/Shaft/patch/herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
-This is the newest build of the four mods: it serves [Imprint](../Imprint/), [Phosphor](../Phosphor/) and [Moria](../Moria/) too, each effect set following the theme.
+This patch serves [Imprint](../Imprint/), [Phosphor](../Phosphor/) and [Moria](../Moria/) too, each effect set following the theme. [Imprint](../Imprint/)'s patch is newer and serves this mod as well.
 
 It changes the app's vendored Windows renderer to get a real blur behind the text (noted in `vendor/PATCHES.md`). On other systems the backdrop is drawn without it, and the processor and memory readings stay at zero there.
 

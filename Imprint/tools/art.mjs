@@ -1,6 +1,7 @@
 // Michael Susha aka Pirog, 2026
 // Imprint's pictures: node art.mjs [width height]. A dusty technical print: a
-// ring engraved in a horizontal line screen, register marks, scales, grain.
+// ring engraved in a horizontal line screen, register marks, scales, grain. The
+// patched app takes the sheet without the ring and engraves figures of its own.
 import fs from 'fs'
 import { home, render, done, DUST } from './shoot.mjs'
 
@@ -45,11 +46,11 @@ function lit(px, py) {
   return -1
 }
 
-function engraving() {
+function engraving(solid) {
   const pitch = 9, step = 3
   for (let y = pitch; y < PH; y += pitch) {
     for (let x = 0; x < PW; x += step) {
-      const s = lit(x, y)
+      const s = solid ? lit(x, y) : -1
       // Bare paper still takes the faintest rule.
       if (s < 0) { box(x, y, step, 1, 'rgba(120,120,122,.075)'); continue }
       const t = 0.7 + s * 6.4
@@ -82,8 +83,8 @@ function marks() {
   c.setLineDash([9, 6])
   line(CX - R - TUBE - 40, CY, CX + R + TUBE + 40, CY, thin); line(CX, CY - R - TUBE, CX, CY + R + TUBE, thin)
   c.setLineDash([])
-  label('FIG. 1  RING, TILTED', PW * 0.4, PH * 0.9, 17, ink)
-  label('R ' + Math.round(R) + ' / r ' + Math.round(TUBE), PW * 0.93, PH * 0.9, 17, ink, 'right')
+  // readings that belong to nothing on the sheet; the patched app types its own
+  if (LAYER === 'base') { label('SEC. 47  PHASE DRIFT', PW * 0.4, PH * 0.9, 17, ink); label('\u0394 0.482  \u03bb 181', PW * 0.93, PH * 0.9, 17, ink, 'right') }
   label('HERDR \\u00b7 IMPRINT', PW * 0.93, PH * 0.125, 19, ink, 'right')
   // a grey wedge, as printers leave for proofing
   for (let i = 0; i < 9; i++) { const g = 34 + i * 17; box(PW * 0.4 + i * 30, PH * 0.125 - 14, 29, 14, 'rgb(' + g + ',' + g + ',' + g + ')') }
@@ -110,12 +111,12 @@ function press() {
   c.putImageData(out, 0, 0)
 }
 
-if (LAYER === 'base') { box(0, 0, PW, PH, '#1c1c1e'); engraving(); marks(); dust(1500, 0.34); press() }
+if (LAYER === 'base' || LAYER === 'bare') { box(0, 0, PW, PH, '#1c1c1e'); engraving(LAYER === 'base'); marks(); dust(1500, 0.34); press() }
 if (LAYER === 'dust0') dust(190, 0.5)
 if (LAYER === 'dust1') dust(110, 0.34)
 `
 
-for (const [layer, file] of [['base', 'imprint.png'], ['dust0', 'imprint.dust0.png'], ['dust1', 'imprint.dust1.png']]) {
+for (const [layer, file] of [['base', 'imprint.png'], ['bare', 'imprint.bare.png'], ['dust0', 'imprint.dust0.png'], ['dust1', 'imprint.dust1.png']]) {
   render('backgrounds/' + file, W, H, `<canvas style="display:block"></canvas><script>const LAYER='${layer}', PW=${W}, PH=${H}</script><script>${draw}</script>`)
 }
 
@@ -139,6 +140,16 @@ for (let col = 0; col < 18; col++) for (let row = 0; row < 5; row++) {
 }
 fs.writeFileSync(home + 'backgrounds/imprint.sky.json', JSON.stringify({
   size: [W, H],
+  // the patched app: the sheet without the ring, and figures that turn on it
+  bare: 'imprint.bare.png',
+  frame: 66,
+  engraving: {
+    x: +(W * 0.715).toFixed(1), y: +(H * 0.43).toFixed(1), r: +(H * 0.418).toFixed(1), pitch: 9,
+    hold: 45, morph: 3, turn: 1.2,
+    order: ['ring', 'knot', 'cube', 'mobius', 'shell', 'gimbal', 'hourglass', 'spring'],
+    ghosts: ['#be6054', '#5478b0'],
+    caption: { left: [+(W * 0.4).toFixed(1), +(H * 0.9).toFixed(1)], right: [+(W * 0.93).toFixed(1), +(H * 0.9).toFixed(1)], size: 17, every: 16 },
+  },
   drifts: [
     { file: 'imprint.dust0.png', y: 0, h: 1, speed: 0.0016, alpha: 0.8 },
     { file: 'imprint.dust1.png', y: 0, h: 1, speed: -0.0009, alpha: 0.7 },

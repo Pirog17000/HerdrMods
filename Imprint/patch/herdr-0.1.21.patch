@@ -3815,7 +3815,7 @@ index 0000000..b81db33
 +}
 diff --git a/src/window/weather.rs b/src/window/weather.rs
 new file mode 100644
-index 0000000..ab05609
+index 0000000..89a294d
 --- /dev/null
 +++ b/src/window/weather.rs
 @@ -0,0 +1,902 @@
@@ -4716,24 +4716,24 @@ index 0000000..ab05609
 +        if let Some(glass) = sky.glass.clone() {
 +            // Last, over every layer of the backdrop.
 +            let (radius, grain, seed) = (glass.radius(t), glass.noise(t), (t * 15.0) as u64 as u32);
-+            el = el.child(sheet(1.0, move |bounds, window, _| window.paint_backdrop(bounds, px(radius), grain, seed)));
++            el = el.child(sheet(1.0, move |bounds, window, _| window.paint_backdrop(bounds, px(radius), grain, seed, px(0.0))));
 +        }
 +    }
 +    el
 +}
 diff --git a/src/window/weather/figure.rs b/src/window/weather/figure.rs
 new file mode 100644
-index 0000000..8ce3239
+index 0000000..17254ea
 --- /dev/null
 +++ b/src/window/weather/figure.rs
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,522 @@
 +// Michael Susha aka Pirog, 2026
 +//! Figures engraved in a horizontal line screen, as on the paper under them:
 +//! solids that come round in turn, each turning a little while it stands and
 +//! re-engraved into the next row by row. The caption below belongs to none of
 +//! them.
 +
-+use super::{Place, chance, color, filled, tint};
++use super::{Place, chance, filled, tint};
 +use gpui::*;
 +use serde::Deserialize;
 +use std::cell::RefCell;
@@ -4742,11 +4742,11 @@ index 0000000..8ce3239
 +use std::rc::Rc;
 +
 +/// Picture px across one cell of the screen.
-+const STEP: f32 = 4.0;
-+/// Weights a line is cut in.
-+const LEVELS: f32 = 16.0;
-+/// Seconds between two engravings of a turning figure.
-+const EVERY: f64 = 0.08;
++const STEP: f32 = 3.0;
++/// A plate is reused for redraws closer together than this, in seconds.
++const SAME: f64 = 0.02;
++/// The one ink of the figures: tone is all in the weight of the line.
++const INK: u32 = 0x545455;
 +
 +#[derive(Deserialize, Clone)]
 +#[serde(default)]
@@ -4762,11 +4762,10 @@ index 0000000..8ce3239
 +    pub morph: f32,
 +    /// Degrees a second it turns.
 +    pub turn: f32,
-+    /// Figures in turn: "ring", "knot", "cube", "mobius", "shell", "gimbal",
-+    /// "hourglass", "spring".
++    /// How far red and blue part at a figure's edges, in the picture's px.
++    pub dispersion: f32,
++    /// Figures in turn: "ring", "cube", "knot", "mobius", "rhombus", "sphere".
 +    pub order: Vec<String>,
-+    /// The two inks printed a little off register.
-+    pub ghosts: [String; 2],
 +    pub caption: Option<Caption>,
 +}
 +
@@ -4790,8 +4789,8 @@ index 0000000..8ce3239
 +            hold: 45.0,
 +            morph: 3.0,
 +            turn: 1.2,
-+            order: ["ring", "knot", "cube", "mobius", "shell", "gimbal", "hourglass", "spring"].map(String::from).to_vec(),
-+            ghosts: ["#be6054".into(), "#5478b0".into()],
++            dispersion: 3.0,
++            order: ["ring", "cube", "knot", "mobius", "rhombus", "sphere"].map(String::from).to_vec(),
 +            caption: None,
 +        }
 +    }
@@ -4828,11 +4827,13 @@ index 0000000..8ce3239
 +    nu: usize,
 +    nv: usize,
 +    points: Vec<V>,
++    /// Triangles: their corners, and the way the surface faces at each.
++    faces: Vec<([usize; 3], [V; 3])>,
 +}
 +
 +fn mesh(nu: usize, nv: usize, at: impl Fn(f32, f32) -> V) -> Mesh {
 +    let points = (0..=nu).flat_map(|i| (0..=nv).map(move |j| (i, j))).map(|(i, j)| at(i as f32 / nu as f32, j as f32 / nv as f32)).collect();
-+    Mesh { nu, nv, points }
++    Mesh { nu, nv, points, faces: Vec::new() }
 +}
 +
 +/// A tube round a curve that never runs along `aside`.
@@ -4845,6 +4846,53 @@ index 0000000..8ce3239
 +        let core = curve(u);
 +        [0, 1, 2].map(|k| core[k] + thick * (out[k] * c + up[k] * s))
 +    })
++}
++
++/// The point `at` (0 to 1) of the way round a four-cornered outline, a quarter
++/// to each side, so that a grid's points fall on the corners.
++fn round_of(corners: &[[f32; 2]; 4], at: f32) -> (f32, f32) {
++    let along = (at * 4.0).min(3.999_999);
++    let (side, part) = (along as usize, along.fract());
++    let (a, b) = (corners[side], corners[(side + 1) % 4]);
++    (a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part)
++}
++
++/// Cuts a grid into triangles and rounds off the facets: a corner faces the way
++/// its neighbours do on average, but across a real edge (over 40 degrees) each
++/// side keeps its own.
++fn smooth(part: &mut Mesh) {
++    const EDGE: f32 = 0.766;
++    let key = |p: V| p.map(|v| (v * 4096.0).round() as i32);
++    let mut faces = Vec::new();
++    let mut around: HashMap<[i32; 3], Vec<V>> = HashMap::new();
++    for i in 0..part.nu {
++        for j in 0..part.nv {
++            let at = |i: usize, j: usize| i * (part.nv + 1) + j;
++            let quad = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
++            for corners in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
++                let [a, b, c] = corners.map(|k| part.points[k]);
++                let across = cross(sub(b, a), sub(c, a));
++                if across.iter().map(|v| v * v).sum::<f32>() < 1.0e-12 {
++                    continue;
++                }
++                let n = unit(across);
++                for k in corners {
++                    around.entry(key(part.points[k])).or_default().push(n);
++                }
++                faces.push((corners, n));
++            }
++        }
++    }
++    part.faces = faces
++        .into_iter()
++        .map(|(corners, n)| {
++            let normals = corners.map(|k| {
++                let near = around[&key(part.points[k])].iter().filter(|m| m[0] * n[0] + m[1] * n[1] + m[2] * n[2] > EDGE);
++                unit(near.fold([0.0; 3], |sum, m| [sum[0] + m[0], sum[1] + m[1], sum[2] + m[2]]))
++            });
++            (corners, normals)
++        })
++        .collect();
 +}
 +
 +/// A solid by name, its middle at the origin and its far point one away.
@@ -4862,40 +4910,32 @@ index 0000000..8ce3239
 +                [flat(up.cos()) * flat(round.cos()), flat(up.sin()), flat(up.cos()) * flat(round.sin())]
 +            })]
 +        }
-+        "mobius" => vec![mesh(160, 12, |u, v| {
-+            let (a, t) = (u * TAU, (v - 0.5) * 0.95);
-+            let k = 1.0 + t * (a / 2.0).cos();
-+            [k * a.cos(), k * a.sin(), t * (a / 2.0).sin()]
++        // A band with thickness: a flat bar that comes round half turned.
++        "mobius" => vec![mesh(180, 32, |u, v| {
++            const WIDE: f32 = 0.42;
++            const THICK: f32 = 0.13;
++            let (t, h) = round_of(&[[-WIDE, -THICK], [WIDE, -THICK], [WIDE, THICK], [-WIDE, THICK]], v);
++            let a = u * TAU;
++            let (sin, cos) = (a / 2.0).sin_cos();
++            let k = 1.0 + t * cos - h * sin;
++            [k * a.cos(), k * a.sin(), t * sin + h * cos]
 +        })],
-+        // Ribbed, its whorls opening out.
-+        "shell" => vec![mesh(360, 24, |u, v| {
-+            let (grow, a, s) = (0.07 + 0.93 * u.powf(1.6), u * TAU * 3.0, v * TAU);
-+            let thick = 0.46 * (1.0 + 0.16 * (a * 11.0).sin());
-+            let k = grow * (1.0 + thick * s.cos());
-+            [k * a.cos(), grow * thick * s.sin() + (1.0 - grow) * 0.9, k * a.sin()]
++        // A thick lozenge, its two faces raised a little to a point.
++        "rhombus" => vec![mesh(64, 30, |u, v| {
++            let (x, y) = round_of(&[[0.0, -1.0], [0.72, 0.0], [0.0, 1.0], [-0.72, 0.0]], u);
++            let step = v * 3.0;
++            let (k, z) = if step < 1.0 {
++                (step, -0.42 + 0.18 * step)
++            } else if step < 2.0 {
++                (1.0, -0.24 + 0.48 * (step - 1.0))
++            } else {
++                (3.0 - step, 0.24 + 0.18 * (step - 2.0))
++            };
++            [x * k, y * k, z]
 +        })],
-+        "gimbal" => [(1.0, 0), (0.73, 1), (0.46, 2)]
-+            .map(|(r, plane)| {
-+                let ring = move |u: f32| {
-+                    let (s, c) = (u * TAU).sin_cos();
-+                    match plane {
-+                        0 => [r * c, r * s, 0.0],
-+                        1 => [0.0, r * c, r * s],
-+                        _ => [r * s, 0.0, r * c],
-+                    }
-+                };
-+                let aside = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]][plane];
-+                tube(110, 12, 0.075, aside, ring)
-+            })
-+            .into(),
-+        "hourglass" => vec![mesh(90, 44, |u, v| {
-+            let (a, h) = (u * TAU, (v - 0.5) * 2.0);
-+            let k = (0.14 + h * h * 0.62).sqrt();
-+            [k * a.cos(), h, k * a.sin()]
-+        })],
-+        "spring" => vec![tube(300, 14, 0.2, [0.0, 1.0, 0.0], |u| {
-+            let a = u * TAU * 4.0;
-+            [a.cos(), (u - 0.5) * 2.3, a.sin()]
++        "sphere" => vec![mesh(96, 48, |u, v| {
++            let (round, up) = (u * TAU, (v - 0.5) * TAU / 2.0);
++            [up.cos() * round.cos(), 0.52 * up.sin(), up.cos() * round.sin()]
 +        })],
 +        _ => vec![mesh(120, 40, |u, v| {
 +            let (a, b) = (u * TAU, v * TAU);
@@ -4914,6 +4954,7 @@ index 0000000..8ce3239
 +    for p in parts.iter_mut().flat_map(|m| &mut m.points) {
 +        *p = sub(*p, middle).map(|v| v / far);
 +    }
++    parts.iter_mut().for_each(smooth);
 +    parts
 +}
 +
@@ -4937,10 +4978,8 @@ index 0000000..8ce3239
 +        // Lit from high up, or its three faces come out alike.
 +        "cube" => Pose { lamp: [-0.55, -0.75, -0.36], ..held(0.55, 0.12, 0.62, 0.92) },
 +        "mobius" => held(0.85, 0.4, 0.5, 0.96),
-+        "shell" => held(1.25, -0.2, 0.0, 0.95),
-+        "gimbal" => held(0.45, 0.3, 0.6, 0.86),
-+        "hourglass" => held(0.42, -0.3, 0.0, 0.82),
-+        "spring" => held(0.38, 0.45, 0.0, 0.82),
++        "rhombus" => held(0.3, 0.3, 0.75, 0.88),
++        "sphere" => held(0.5, 0.4, 0.0, 0.95),
 +        _ => held(0.98, 0.46, 0.0, 1.0),
 +    }
 +}
@@ -4955,71 +4994,144 @@ index 0000000..8ce3239
 +    rows: usize,
 +}
 +
-+/// Light on the figure in each cell: 0 off it, else 0.1 to 1.
-+fn engrave(e: &Engraving, pitch: f32, name: &str, yaw: f32, cells: &Cells) -> Vec<f32> {
++/// Where a triangle lies on a line: from, to, and how lit it is there.
++type Span = [f32; 3];
++
++/// Light on the figure in each cell (0 off it, else 0.1 to 1), and on each line
++/// the exact reaches of its triangles, which do not know of the cells.
++fn engrave(e: &Engraving, pitch: f32, name: &str, yaw: f32, cells: &Cells) -> (Vec<f32>, Vec<Vec<Span>>) {
 +    thread_local! { static SOLIDS: RefCell<HashMap<String, Rc<Vec<Mesh>>>> = RefCell::new(HashMap::new()); }
 +    let parts = SOLIDS.with_borrow_mut(|all| all.entry(name.to_string()).or_insert_with(|| Rc::new(solid(name))).clone());
 +    let Pose { tip, roll, yaw: held, size: cut, lamp } = pose(name);
 +    let (lamp, reach) = (unit(lamp), e.r * cut);
 +    let mut light = vec![0.0; cells.cols * cells.rows];
 +    let mut depth = vec![f32::MAX; cells.cols * cells.rows];
++    let mut spans = vec![Vec::new(); cells.rows];
++    let lit = |n: V| {
++        let n = unit(n);
++        (n[0] * lamp[0] + n[1] * lamp[1] + n[2] * lamp[2]).max(0.0) * 0.9 + 0.1
++    };
 +    for part in parts.iter() {
 +        let points: Vec<V> = part.points.iter().map(|&p| turned(p, tip, roll, held + yaw)).collect();
-+        for i in 0..part.nu {
-+            for j in 0..part.nv {
-+                let at = |i: usize, j: usize| points[i * (part.nv + 1) + j];
-+                let quad = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
-+                for tri in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
-+                    let mut n = unit(cross(sub(tri[1], tri[0]), sub(tri[2], tri[0])));
-+                    // Whichever side faces the eye is the lit one.
-+                    if n[2] > 0.0 {
-+                        n = n.map(|v| -v);
++        for (corners, normals) in &part.faces {
++            let tri = corners.map(|k| points[k]);
++            let mut normals = normals.map(|n| turned(n, tip, roll, held + yaw));
++            // Whichever side faces the eye is the lit one.
++            if cross(sub(tri[1], tri[0]), sub(tri[2], tri[0]))[2] > 0.0 {
++                normals = normals.map(|n| n.map(|v| -v));
++            }
++            let [a, b, c] = tri.map(|p| [e.x + p[0] * reach, e.y + p[1] * reach, p[2]]);
++            let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
++            if area.abs() < 1.0e-3 {
++                continue;
++            }
++            let col = |x: f32| (x - cells.left) / STEP - 0.5;
++            let (from, to) = (col(a[0].min(b[0]).min(c[0])).ceil().max(0.0) as usize, col(a[0].max(b[0]).max(c[0])).floor());
++            let top = (a[1].min(b[1]).min(c[1]) / pitch).ceil() as i32 - cells.first;
++            let bottom = (a[1].max(b[1]).max(c[1]) / pitch).floor() as i32 - cells.first;
++            for row in top.max(0)..=bottom.min(cells.rows as i32 - 1) {
++                let y = (cells.first + row) as f32 * pitch;
++                // Where this line enters and leaves the triangle.
++                let (mut from_x, mut to_x, mut faced) = (f32::MAX, f32::MIN, [0.0; 3]);
++                for (i, j) in [(0, 1), (1, 2), (2, 0)] {
++                    let (p, q) = ([a, b, c][i], [a, b, c][j]);
++                    if (p[1] <= y) != (q[1] <= y) {
++                        let k = (y - p[1]) / (q[1] - p[1]);
++                        let x = p[0] + (q[0] - p[0]) * k;
++                        (from_x, to_x) = (from_x.min(x), to_x.max(x));
++                        faced = [0, 1, 2].map(|axis| faced[axis] + normals[i][axis] * (1.0 - k) + normals[j][axis] * k);
 +                    }
-+                    let shade = (n[0] * lamp[0] + n[1] * lamp[1] + n[2] * lamp[2]).max(0.0) * 0.9 + 0.1;
-+                    let [a, b, c] = tri.map(|p| [e.x + p[0] * reach, e.y + p[1] * reach, p[2]]);
-+                    let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-+                    if area.abs() < 1.0e-3 {
++                }
++                if from_x < to_x {
++                    spans[row as usize].push([from_x, to_x, lit(faced)]);
++                }
++                for column in from..cells.cols.min((to + 1.0).max(0.0) as usize) {
++                    let x = cells.left + (column as f32 + 0.5) * STEP;
++                    let u = ((b[0] - x) * (c[1] - y) - (c[0] - x) * (b[1] - y)) / area;
++                    let v = ((c[0] - x) * (a[1] - y) - (a[0] - x) * (c[1] - y)) / area;
++                    let w = 1.0 - u - v;
++                    if u < -1.0e-4 || v < -1.0e-4 || w < -1.0e-4 {
 +                        continue;
 +                    }
-+                    let col = |x: f32| (x - cells.left) / STEP - 0.5;
-+                    let (from, to) = (col(a[0].min(b[0]).min(c[0])).ceil().max(0.0) as usize, col(a[0].max(b[0]).max(c[0])).floor());
-+                    let top = (a[1].min(b[1]).min(c[1]) / pitch).ceil() as i32 - cells.first;
-+                    let bottom = (a[1].max(b[1]).max(c[1]) / pitch).floor() as i32 - cells.first;
-+                    for row in top.max(0)..=bottom.min(cells.rows as i32 - 1) {
-+                        let y = (cells.first + row) as f32 * pitch;
-+                        for column in from..cells.cols.min((to + 1.0).max(0.0) as usize) {
-+                            let x = cells.left + (column as f32 + 0.5) * STEP;
-+                            let u = ((b[0] - x) * (c[1] - y) - (c[0] - x) * (b[1] - y)) / area;
-+                            let v = ((c[0] - x) * (a[1] - y) - (a[0] - x) * (c[1] - y)) / area;
-+                            let w = 1.0 - u - v;
-+                            if u < -1.0e-4 || v < -1.0e-4 || w < -1.0e-4 {
-+                                continue;
-+                            }
-+                            let z = u * a[2] + v * b[2] + w * c[2];
-+                            let cell = row as usize * cells.cols + column;
-+                            if z < depth[cell] {
-+                                depth[cell] = z;
-+                                light[cell] = shade;
-+                            }
-+                        }
++                    let z = u * a[2] + v * b[2] + w * c[2];
++                    let cell = row as usize * cells.cols + column;
++                    if z < depth[cell] {
++                        depth[cell] = z;
++                        light[cell] = lit([0, 1, 2].map(|k| u * normals[0][k] + v * normals[1][k] + w * normals[2][k]));
 +                    }
 +                }
 +            }
 +        }
 +    }
-+    light
++    (light, spans)
 +}
 +
-+/// A stretch of one line at one weight, in picture px.
-+struct Stroke {
-+    x: f32,
++/// An unbroken piece of one line: along it, how far it spreads either side.
++struct Ribbon {
 +    y: f32,
-+    w: f32,
-+    level: u8,
++    /// x and half the weight, left to right, in picture px.
++    points: Vec<[f32; 2]>,
++}
++
++/// Drops the points a straight edge would pass through anyway.
++fn thinned(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
++    const OFF: f32 = 0.15;
++    let mut kept = vec![points[0]];
++    let mut from = 0;
++    for to in 2..points.len() {
++        let (a, b) = (points[from], points[to]);
++        let straight = points[from + 1..to].iter().all(|p| (p[1] - (a[1] + (b[1] - a[1]) * (p[0] - a[0]) / (b[0] - a[0]).max(1.0e-3))).abs() <= OFF);
++        if !straight {
++            from = to - 1;
++            kept.push(points[from]);
++        }
++    }
++    kept.push(points[points.len() - 1]);
++    kept
++}
++
++/// The reaches of a line's triangles joined into the stretches they cover.
++fn joined(spans: &mut [Span]) -> Vec<Span> {
++    spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
++    let mut out: Vec<Span> = Vec::new();
++    for &span in spans.iter() {
++        match out.last_mut() {
++            Some(last) if span[0] <= last[1] + 0.5 => last[1] = last[1].max(span[1]),
++            _ => out.push(span),
++        }
++    }
++    out
++}
++
++/// One line of the screen as ribbons: ends where the surface ends, weight from
++/// the light in the cells between.
++fn ribbons(light: &[f32], stretches: &[Span], y: f32, left: f32, dim: f32, out: &mut Vec<Ribbon>) {
++    // No light, no line; the faintest comes in from nothing.
++    let weight = |tone: f32| (0.5 * (tone / 0.1).min(1.0) + tone * 6.6) * dim / 2.0;
++    let centre = |column: usize| left + (column as f32 + 0.5) * STEP;
++    for &[from, to, hint] in stretches {
++        if to - from < 0.5 {
++            continue;
++        }
++        let first = ((from - left) / STEP - 0.5).ceil().max(0.0) as usize;
++        let past = (((to - left) / STEP - 0.5).floor() + 1.0).clamp(0.0, light.len() as f32) as usize;
++        let mut points = Vec::with_capacity(past.saturating_sub(first) + 2);
++        for column in first..past {
++            // Evened with its neighbours, so that the weight swells rather than jumps.
++            let lit = |c: usize| light.get(c).copied().filter(|v| *v > 0.0).unwrap_or(light[column]);
++            let tone = (lit(column.wrapping_sub(1)) + 2.0 * light[column] + lit(column + 1)) / 4.0;
++            points.push([centre(column), weight(if light[column] > 0.0 { tone } else { 0.0 })]);
++        }
++        // A sliver narrower than a cell still shows, as lit as its surface.
++        let ends = [points.first().map_or(weight(hint), |p| p[1]), points.last().map_or(weight(hint), |p| p[1])];
++        points.insert(0, [from, ends[0] * 0.5]);
++        points.push([to, ends[1] * 0.5]);
++        out.push(Ribbon { y, points: thinned(&points) });
++    }
 +}
 +
 +/// The plate at `t`: the figure of the hour, or one turning into the next.
-+fn cut(e: &Engraving, t: f64) -> Vec<Stroke> {
++fn cut(e: &Engraving, height: f32, t: f64) -> Vec<Ribbon> {
 +    let count = e.order.len() as u64;
 +    if count == 0 {
 +        return Vec::new();
@@ -5036,9 +5148,13 @@ index 0000000..8ce3239
 +    let name = |n: u64| e.order[(n % count) as usize].as_str();
 +    // It swings past its best side over the stay.
 +    let yaw = |seconds: f32| ((seconds - round as f32 / 2.0) * e.turn).to_radians();
-+    let mut light = engrave(e, pitch, name(n), yaw(age), &cells);
++    let (mut light, mut spans) = engrave(e, pitch, name(n), yaw(age), &cells);
 +    if age < e.morph && count > 1 {
-+        let old = engrave(e, pitch, name(n + count - 1), yaw(age + round as f32), &cells);
++        let (old, before) = engrave(e, pitch, name(n + count - 1), yaw(age + round as f32), &cells);
++        // While one becomes the other, a line reaches as far as either.
++        for (now, was) in spans.iter_mut().zip(before) {
++            now.extend(was);
++        }
 +        let k = age / e.morph;
 +        for row in 0..cells.rows {
 +            // Each line is recut in its own time.
@@ -5050,21 +5166,14 @@ index 0000000..8ce3239
 +        }
 +    }
 +
-+    let mut strokes = Vec::new();
++    let mut out = Vec::new();
 +    for row in 0..cells.rows {
 +        let y = (cells.first + row as i32) as f32 * pitch;
-+        let (mut from, mut level) = (0, 0);
-+        for column in 0..=cells.cols {
-+            let now = if column < cells.cols { (light[row * cells.cols + column] * LEVELS).round() as u8 } else { 0 };
-+            if now != level {
-+                if level > 0 {
-+                    strokes.push(Stroke { x: cells.left + from as f32 * STEP, y, w: (column - from) as f32 * STEP, level });
-+                }
-+                (from, level) = (column, now);
-+            }
-+        }
++        // The foot of the sheet is cut a little lighter.
++        let dim = 1.0 - 0.3 * ((y / height - 0.72) / 0.28).clamp(0.0, 1.0);
++        ribbons(&light[row * cells.cols..(row + 1) * cells.cols], &joined(&mut spans[row]), y, cells.left, dim, &mut out);
 +    }
-+    strokes
++    out
 +}
 +
 +// ---------------------------------------------------------------- caption
@@ -5073,7 +5182,7 @@ index 0000000..8ce3239
 +const RIGHT: [&str; 6] = ["Δ 0.{100-999}  λ {100-900}", "N {10-89}  E {100-179}", "K {10-99}  μ 0.{10-99}", "{h4} : {h4}", "T+{1000-9999}", "≈ {10-99}.{100-999}"];
 +
 +/// Readings that mean nothing in particular, typed in over one another.
-+fn caption(c: &Caption, t: f64, s: f32, place: Place, inks: [u32; 2], window: &mut Window, cx: &mut App) {
++fn caption(c: &Caption, t: f64, s: f32, place: Place, window: &mut Window, cx: &mut App) {
 +    const NOISE: &[u8] = b"#/\\|=+*<>01";
 +    for (side, at, readings, lag) in [(0u32, c.left, &LEFT[..], 0.0), (1, c.right, &RIGHT[..], 0.5)] {
 +        let turn = t / f64::from(c.every.max(2.0)) + lag;
@@ -5096,48 +5205,48 @@ index 0000000..8ce3239
 +        // The right one ends where it should while it is still being typed.
 +        let back = if side == 1 { f32::from(line(window, spaced(&text), 0, 0.0).width) } else { 0.0 };
 +        let start = point(px(place.left + at[0] * s - back), px(place.top + at[1] * s - size));
-+        for (dx, hex, a) in [(-1.6, inks[0], 0.22), (1.6, inks[1], 0.22), (0.0, 0xb0aea8, 0.52)] {
-+            let shaped = line(window, spaced(&shown), hex, a);
-+            let _ = shaped.paint(start + point(px(dx * s), px(0.0)), px(size * 1.3), TextAlign::Left, None, window, cx);
-+        }
++        let _ = line(window, spaced(&shown), 0xb0aea8, 0.52).paint(start, px(size * 1.3), TextAlign::Left, None, window, cx);
 +    }
 +}
 +
 +pub(super) fn paint(e: &Engraving, t: f64, measure: [f32; 2], place: Place, window: &mut Window, cx: &mut App) {
-+    thread_local! { static PLATE: RefCell<Option<(i64, Rc<Vec<Stroke>>)>> = const { RefCell::new(None) }; }
-+    let slot = (t / EVERY) as i64;
-+    let strokes = PLATE.with_borrow_mut(|plate| match plate {
-+        Some((at, strokes)) if *at == slot => strokes.clone(),
++    thread_local! { static PLATE: RefCell<Option<(f64, Rc<Vec<Ribbon>>)>> = const { RefCell::new(None) }; }
++    // Cut anew for every frame, at the frame's own time, so that it glides.
++    let plate = PLATE.with_borrow_mut(|plate| match plate {
++        Some((at, ribbons)) if (t - *at).abs() < SAME => ribbons.clone(),
 +        _ => {
-+            let strokes = Rc::new(cut(e, slot as f64 * EVERY));
-+            *plate = Some((slot, strokes.clone()));
-+            strokes
++            let ribbons = Rc::new(cut(e, measure[1], t));
++            *plate = Some((t, ribbons.clone()));
++            ribbons
 +        }
 +    });
 +    let s = place.width / measure[0];
-+    let inks = [color(&e.ghosts[0]), color(&e.ghosts[1])];
-+    window.paint_layer(|window| {
-+        for stroke in strokes.iter() {
-+            let k = f32::from(stroke.level) / LEVELS;
-+            let thick = 0.7 + k * 6.4;
-+            // The foot of the sheet is inked a little darker.
-+            let dim = 1.0 - 0.3 * ((stroke.y / measure[1] - 0.72) / 0.28).clamp(0.0, 1.0);
-+            let mut quad = |dx: f32, hex: u32, a: f32| {
-+                let origin = point(px(place.left + (stroke.x + dx) * s), px(place.top + (stroke.y - thick / 2.0) * s));
-+                let size = size(px((stroke.w + 0.5) * s), px((thick * s).max(1.0)));
-+                window.paint_quad(fill(Bounds::new(origin, size), tint(hex, a)));
-+            };
-+            if k > 0.35 {
-+                let part = (stroke.x + stroke.w / 2.0 - measure[0] / 2.0) / (measure[0] / 2.0) * 4.0;
-+                quad(-part, inks[0], 0.2);
-+                quad(part, inks[1], 0.2);
++    let at = |x: f32, y: f32| point(px(place.left + x * s), px(place.top + y * s));
++    // A few lines to a path, so that none grows too large.
++    for lines in plate.chunks(24) {
++        let mut path = PathBuilder::fill();
++        for ribbon in lines {
++            let first = ribbon.points[0];
++            path.move_to(at(first[0], ribbon.y - first[1]));
++            for p in &ribbon.points[1..] {
++                path.line_to(at(p[0], ribbon.y - p[1]));
 +            }
-+            let grey = ((48.0 + k * 42.0) * dim) as u32;
-+            quad(0.0, (grey << 16) | (grey << 8) | (grey + 1), 1.0);
++            for p in ribbon.points.iter().rev() {
++                path.line_to(at(p[0], ribbon.y + p[1]));
++            }
++            path.close();
 +        }
-+    });
++        if let Ok(path) = path.build() {
++            window.paint_path(path, tint(INK, 1.0));
++        }
++    }
++    // The colors are parted for the whole figure at once, in one pass.
++    if e.dispersion > 0.0 {
++        let area = place.rect((e.x - e.r) / measure[0], (e.y - e.r) / measure[1], 2.0 * e.r / measure[0], 2.0 * e.r / measure[1]);
++        window.paint_backdrop(area, px(0.0), 0.0, 0, px(e.dispersion * s));
++    }
 +    if let Some(c) = &e.caption {
-+        caption(c, t, s, place, inks, window, cx);
++        caption(c, t, s, place, window, cx);
 +    }
 +}
 diff --git a/src/window/weather/herd.rs b/src/window/weather/herd.rs
@@ -6558,7 +6667,7 @@ index 0000000..5a0508c
 +    }
 +}
 diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
-index 824c821..c6a4e39 100644
+index 824c821..a0bc560 100644
 --- a/vendor/PATCHES.md
 +++ b/vendor/PATCHES.md
 @@ -18,12 +18,12 @@ To upgrade a crate later, import the new pristine tarball and replay only the `f
@@ -6580,7 +6689,7 @@ index 824c821..c6a4e39 100644
  | G11 | `fix(vendor): add KeyBinding::load_with_dummy_mapper` *(Stage 2c Round 3/4)* | Adds `KeyBinding::load_with_dummy_mapper(..., os)` (`src/keymap/binding.rs`) and test-only `App::set_key_equivalent_mapper` (`src/app.rs`) so `keys.json` and mod `cx.bind_keys()` keep using `DummyKeyboardMapper` instead of `cx.keyboard_mapper()`. | Prevents `WindowsKeyboardMapper` from rewriting shifted digit/punctuation bindings (`ctrl-shift-/`, `ctrl-shift-2`) that previously did not fire or logged warnings on Windows. | **Missing** (`0.3.14` `KeyBinding::load` always uses `cx.keyboard_mapper()`). | `cargo test --locked -p herdr-app keys_parse_uses_dummy_mapper` + `cargo test --locked -p herdr-shell mod_bind_keys_uses_dummy_mapper` | Herdr explicitly opts into layout-mapped Windows bindings. |
  | G12 | `fix(vendor): add Window::refresh_view_in_prepaint` *(orig `7cefd73`)* | Adds `Window::refresh_view_in_prepaint(entity)` (`src/window.rs`), asserting prepaint phase and marking a cached view dirty before it prepaints in the current draw. | Lets `AppWindow` (`src/window.rs`) carry alternate-screen terminal backgrounds into pane header mods in the same frame without a one-frame lag. | **Missing**. | `cargo test --locked -p herdr-app pane_background` | Upstream exposes an in-prepaint view invalidation helper. |
  | G13 | `fix(vendor): dismiss hover tooltips on mouse press` *(orig `8f8b591`)* | Adds `ActiveTooltip::SuppressedUntilExit` and passes `hitbox.bounds` to `register_tooltip_mouse_handlers` (`src/elements/div.rs`, `src/elements/text.rs`) so a capture-phase `MouseDownEvent` cancels pending or non-hoverable tooltips and suppresses them until the pointer leaves the element or exits the window. | Clicking a toggle button (e.g. sidebar fold) must cancel its pending pre-click tooltip instead of showing the stale label after the state flips. | **Missing**. | `cargo test --locked -p herdr-shell a_click_cancels_the_pending_native_tooltip` | Upstream cancels pending hover tooltips on mouse press and suppresses them until pointer exit. |
-+| G14 | `fix(vendor): blur and grain the backdrop on request` | Adds `Window::paint_backdrop` and `Quad::backdrop` (`src/window.rs`, `src/scene.rs`): a marker quad asking the renderer to blur and noise everything painted below it. Other renderers draw nothing for it. | A live backdrop behind terminal text must be blurred without blurring the text. | **Missing**. | Screenshot of a `glass` sky on Windows. | Upstream gains a backdrop blur primitive. |
++| G14 | `fix(vendor): blur and grain the backdrop on request` | Adds `Window::paint_backdrop` and `Quad::backdrop` (`src/window.rs`, `src/scene.rs`): a marker quad asking the renderer to blur and noise everything painted below it, or part its red from blue. Other renderers draw nothing for it. | A live backdrop behind terminal text must be blurred without blurring the text. | **Missing**. | Screenshot of a `glass` sky on Windows. | Upstream gains a backdrop blur primitive. |
  
  ---
  
@@ -6606,7 +6715,7 @@ index e8d2a79..f831451 100644
  
          let rust_binding_path = format!("{}/shaders_bytes.rs", out_dir);
 diff --git a/vendor/gpui-pre-windows/src/directx_renderer.rs b/vendor/gpui-pre-windows/src/directx_renderer.rs
-index a723d10..e7266d0 100644
+index a723d10..f64ba26 100644
 --- a/vendor/gpui-pre-windows/src/directx_renderer.rs
 +++ b/vendor/gpui-pre-windows/src/directx_renderer.rs
 @@ -77,6 +77,9 @@ struct DirectXResources {
@@ -6669,7 +6778,7 @@ index a723d10..e7266d0 100644
                  }
                  PrimitiveBatch::Paths(range) => {
                      let tiles_start = path_tile_cursor;
-@@ -559,7 +575,101 @@ impl DirectXRenderer {
+@@ -559,7 +575,103 @@ impl DirectXRenderer {
          Ok(())
      }
  
@@ -6726,7 +6835,8 @@ index a723d10..e7266d0 100644
 +            grain: 0.0,
 +            limits: [left as i32, top as i32, right as i32 - 1, bottom as i32 - 1],
 +            seed: backdrop.seed,
-+            _pad: [0; 3],
++            spread: 0.0,
++            _pad: [0; 2],
 +        };
 +        let viewport = D3D11_VIEWPORT {
 +            TopLeftX: left,
@@ -6754,6 +6864,7 @@ index a723d10..e7266d0 100644
 +
 +        params.step = [0, 1];
 +        params.grain = backdrop.grain;
++        params.spread = backdrop.spread;
 +        update_buffer(context, params_buffer, &[params])?;
 +        unsafe {
 +            context.OMSetRenderTargets(Some(slice::from_ref(&resources.render_target_view)), None);
@@ -6772,7 +6883,7 @@ index a723d10..e7266d0 100644
          let devices = self.devices.as_ref().context("devices missing")?;
          self.pipelines.opaque_quad_pipeline.draw(
              &devices.device_context,
-@@ -568,7 +678,8 @@ impl DirectXRenderer {
+@@ -568,7 +680,8 @@ impl DirectXRenderer {
                  .batch_params_buffer
                  .as_ref()
                  .context("batch params buffer missing")?,
@@ -6782,7 +6893,7 @@ index a723d10..e7266d0 100644
          )
      }
  
-@@ -939,6 +1050,7 @@ impl DirectXResources {
+@@ -939,6 +1052,7 @@ impl DirectXResources {
              depth_stencil_texture,
              depth_stencil_view,
              viewport,
@@ -6790,7 +6901,7 @@ index a723d10..e7266d0 100644
          })
      }
  
-@@ -961,6 +1073,7 @@ impl DirectXResources {
+@@ -961,6 +1075,7 @@ impl DirectXResources {
          self.depth_stencil_texture = depth_stencil_texture;
          self.depth_stencil_view = depth_stencil_view;
          self.viewport = viewport;
@@ -6798,7 +6909,7 @@ index a723d10..e7266d0 100644
          Ok(())
      }
  }
-@@ -1027,8 +1140,10 @@ impl DirectXRenderPipelines {
+@@ -1027,8 +1142,10 @@ impl DirectXRenderPipelines {
              create_fragment_shader(device, raw_shader.as_bytes())?
          };
          let opaque_quad_pipeline = OpaqueQuadPipeline::new(device)?;
@@ -6809,7 +6920,7 @@ index a723d10..e7266d0 100644
              shadow_pipeline,
              quad_pipeline,
              plain_quad_vertex,
-@@ -1072,6 +1187,7 @@ impl DirectXGlobalElements {
+@@ -1072,6 +1189,7 @@ impl DirectXGlobalElements {
      pub fn new(device: &ID3D11Device) -> Result<Self> {
          let global_params_buffer = create_constant_buffer::<GlobalParams>(device)?;
          let batch_params_buffer = create_constant_buffer::<BatchParams>(device)?;
@@ -6817,7 +6928,7 @@ index a723d10..e7266d0 100644
  
          let sampler = unsafe {
              let desc = D3D11_SAMPLER_DESC {
-@@ -1094,6 +1210,7 @@ impl DirectXGlobalElements {
+@@ -1094,6 +1212,7 @@ impl DirectXGlobalElements {
          Ok(Self {
              global_params_buffer,
              batch_params_buffer,
@@ -6825,7 +6936,7 @@ index a723d10..e7266d0 100644
              sampler,
          })
      }
-@@ -1118,6 +1235,93 @@ struct BatchParams {
+@@ -1118,6 +1237,94 @@ struct BatchParams {
      _padding: [u32; 3],
  }
  
@@ -6838,7 +6949,8 @@ index a723d10..e7266d0 100644
 +    grain: f32,
 +    limits: [i32; 4],
 +    seed: u32,
-+    _pad: [u32; 3],
++    spread: f32,
++    _pad: [u32; 2],
 +}
 +
 +// HERDR: what the backdrop blur draws through: the frame as it stood, and the
@@ -6919,7 +7031,7 @@ index a723d10..e7266d0 100644
  struct StructuredBuffer<T> {
      label: &'static str,
      buffer: ID3D11Buffer,
-@@ -1329,22 +1533,23 @@ impl OpaqueQuadPipeline {
+@@ -1329,22 +1536,23 @@ impl OpaqueQuadPipeline {
          })
      }
  
@@ -6947,7 +7059,7 @@ index a723d10..e7266d0 100644
          set_pipeline_state(
              device_context,
              slice::from_ref(&quad_pipeline.instances.view),
-@@ -1838,6 +2043,8 @@ pub(crate) mod shader_resources {
+@@ -1838,6 +2046,8 @@ pub(crate) mod shader_resources {
          MonochromeSprite,
          SubpixelSprite,
          PolychromeSprite,
@@ -6956,7 +7068,7 @@ index a723d10..e7266d0 100644
      }
  
      #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-@@ -1915,6 +2122,10 @@ pub(crate) mod shader_resources {
+@@ -1915,6 +2125,10 @@ pub(crate) mod shader_resources {
                      ShaderTarget::Vertex => POLYCHROME_SPRITE_VERTEX_BYTES,
                      ShaderTarget::Fragment => POLYCHROME_SPRITE_FRAGMENT_BYTES,
                  },
@@ -6967,7 +7079,7 @@ index a723d10..e7266d0 100644
              };
              Self { inner: bytes }
          }
-@@ -1996,6 +2207,7 @@ pub(crate) mod shader_resources {
+@@ -1996,6 +2210,7 @@ pub(crate) mod shader_resources {
                  ShaderModule::MonochromeSprite => "monochrome_sprite",
                  ShaderModule::SubpixelSprite => "subpixel_sprite",
                  ShaderModule::PolychromeSprite => "polychrome_sprite",
@@ -6976,10 +7088,10 @@ index a723d10..e7266d0 100644
          }
      }
 diff --git a/vendor/gpui-pre-windows/src/shaders.hlsl b/vendor/gpui-pre-windows/src/shaders.hlsl
-index 7ce4492..4580565 100644
+index 7ce4492..65f66ec 100644
 --- a/vendor/gpui-pre-windows/src/shaders.hlsl
 +++ b/vendor/gpui-pre-windows/src/shaders.hlsl
-@@ -1396,3 +1396,50 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
+@@ -1396,3 +1396,71 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
      color.a *= input.opacity * saturate(0.5 - distance);
      return color;
  }
@@ -6996,7 +7108,8 @@ index 7ce4492..4580565 100644
 +    float backdrop_grain;
 +    int4 backdrop_limits;
 +    uint backdrop_seed;
-+    uint3 backdrop_pad;
++    float backdrop_spread;
++    uint2 backdrop_pad;
 +};
 +
 +Texture2D<float4> t_backdrop: register(t4);
@@ -7007,7 +7120,19 @@ index 7ce4492..4580565 100644
 +    return float4(corner * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
 +}
 +
-+// A Gaussian along `backdrop_step`; the second pass also lays the noise.
++// The source between its pixels, held inside the area.
++float4 backdrop_at(float2 p) {
++    float2 low = floor(p);
++    float2 part = p - low;
++    int2 a = clamp(int2(low), backdrop_limits.xy, backdrop_limits.zw);
++    int2 b = clamp(int2(low) + 1, backdrop_limits.xy, backdrop_limits.zw);
++    float4 top = lerp(t_backdrop.Load(int3(a, 0)), t_backdrop.Load(int3(b.x, a.y, 0)), part.x);
++    float4 bottom = lerp(t_backdrop.Load(int3(a.x, b.y, 0)), t_backdrop.Load(int3(b, 0)), part.x);
++    return lerp(top, bottom, part.y);
++}
++
++// A Gaussian along `backdrop_step`; the second pass also parts the colors and
++// lays the noise.
 +float4 backdrop_fragment(float4 position: SV_Position): SV_Target {
 +    int2 at = int2(position.xy);
 +    float spread = max(backdrop_radius * backdrop_radius, 0.01);
@@ -7021,6 +7146,14 @@ index 7ce4492..4580565 100644
 +        total += weight;
 +    }
 +    float4 color = sum / total;
++    if (backdrop_spread > 0.0) {
++        // Red leans outward and blue inward, more the farther from the middle.
++        float2 middle = float2(backdrop_limits.xy + backdrop_limits.zw) * 0.5;
++        float2 half_size = max(float2(backdrop_limits.zw - backdrop_limits.xy) * 0.5, float2(1.0, 1.0));
++        float2 away = (float2(at) - middle) / half_size * backdrop_spread;
++        color.r = backdrop_at(float2(at) - away).r;
++        color.b = backdrop_at(float2(at) + away).b;
++    }
 +    if (backdrop_grain > 0.0) {
 +        uint n = (uint(at.x) * 1597334677u) ^ (uint(at.y) * 3812015801u) ^ (backdrop_seed * 2654435761u);
 +        n = (n ^ (n >> 16)) * 2246822519u;
@@ -7031,10 +7164,10 @@ index 7ce4492..4580565 100644
 +    return color;
 +}
 diff --git a/vendor/gpui-pre/src/scene.rs b/vendor/gpui-pre/src/scene.rs
-index cccc924..6febbf8 100644
+index cccc924..1037a5a 100644
 --- a/vendor/gpui-pre/src/scene.rs
 +++ b/vendor/gpui-pre/src/scene.rs
-@@ -874,6 +874,38 @@ pub struct Quad {
+@@ -874,6 +874,41 @@ pub struct Quad {
      pub border_widths: Edges<ScaledPixels>,
  }
  
@@ -7051,6 +7184,8 @@ index cccc924..6febbf8 100644
 +    pub grain: f32,
 +    /// Which noise: another number, another pattern.
 +    pub seed: u32,
++    /// How far red and blue part at the area's edges, in device px.
++    pub spread: f32,
 +}
 +
 +impl Quad {
@@ -7066,6 +7201,7 @@ index cccc924..6febbf8 100644
 +            radius: self.border_color.h,
 +            grain: self.border_color.l,
 +            seed: self.corner_radii.top_left.0 as u32,
++            spread: self.corner_radii.top_right.0,
 +        })
 +    }
 +}
@@ -7074,17 +7210,18 @@ index cccc924..6febbf8 100644
      fn from(quad: Quad) -> Self {
          Primitive::Quad(quad)
 diff --git a/vendor/gpui-pre/src/window.rs b/vendor/gpui-pre/src/window.rs
-index bbc781a..4092ad1 100644
+index bbc781a..7bc130d 100644
 --- a/vendor/gpui-pre/src/window.rs
 +++ b/vendor/gpui-pre/src/window.rs
-@@ -5281,6 +5281,25 @@ impl Window {
+@@ -5281,6 +5281,26 @@ impl Window {
          self.insert_quad(quad);
      }
  
 +    /// HERDR: blurs by `radius` all that has been painted below `bounds`, and
-+    /// lays `grain` (0 to 1) of noise from `seed` over it. What is painted
-+    /// afterwards stays sharp. Does nothing outside Windows.
-+    pub fn paint_backdrop(&mut self, bounds: Bounds<Pixels>, radius: Pixels, grain: f32, seed: u32) {
++    /// lays `grain` (0 to 1) of noise from `seed` over it, and parts red from
++    /// blue by up to `spread` toward the edges. What is painted afterwards
++    /// stays as it is. Does nothing outside Windows.
++    pub fn paint_backdrop(&mut self, bounds: Bounds<Pixels>, radius: Pixels, grain: f32, seed: u32, spread: Pixels) {
 +        self.invalidator.debug_assert_paint();
 +
 +        let quad = Quad {
@@ -7093,7 +7230,7 @@ index bbc781a..4092ad1 100644
 +            content_mask: self.snapped_content_mask(),
 +            background: crate::transparent_black().into(),
 +            border_color: Hsla { h: radius.scale(self.scale_factor()).0, s: -1.0, l: grain, a: 0.0 },
-+            corner_radii: Corners { top_left: crate::ScaledPixels((seed % 65536) as f32), ..Default::default() },
++            corner_radii: Corners { top_left: crate::ScaledPixels((seed % 65536) as f32), top_right: spread.scale(self.scale_factor()), ..Default::default() },
 +            border_widths: Default::default(),
 +            border_style: Default::default(),
 +        };

@@ -6,7 +6,7 @@ Built on Herdr **0.1.21**, used on Windows. Other systems are untested.
 
 ## Imprint
 
-Graphite paper: a figure engraved in a line screen, register marks, scales, grain and dust. With the patched app eight figures come round in turn (ring, knot, rounded cube, Moebius band, ribbed shell, nested rings, hourglass, spring), each turning a little while it stands and recut into the next line by line, over readings that mean nothing in particular. The stock app keeps the still ring.
+Graphite paper: a figure engraved in a line screen, register marks, scales, grain and dust. With the patched app six figures come round in turn (ring, rounded cube, knot, thick Moebius band, thick lozenge, flattened sphere), each turning a little while it stands and recut into the next line by line, over readings that mean nothing in particular. The stock app keeps the still ring.
 
 ![Imprint: a terminal over a graphite print of an engraved knot](docs/imprint.jpg)
 
@@ -41,7 +41,7 @@ git apply path/to/Imprint/patch/herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
-This patch is the newest build of the four mods: it serves [Moria](../Moria/), [Phosphor](../Phosphor/) and [Shaft](../Shaft/) too, each effect set following the theme. It changes the app's vendored Windows renderer for Shaft's blur (noted in `vendor/PATCHES.md`). It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
+This patch is the newest build of the four mods: it serves [Moria](../Moria/), [Phosphor](../Phosphor/) and [Shaft](../Shaft/) too, each effect set following the theme. It changes the app's vendored Windows renderer, for Shaft's blur behind the text and Imprint's parting of colors (noted in `vendor/PATCHES.md`). It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
 
 The moving Deck costs processor time: about a third of one core on the author's machine with the window in front and full of text. `"gold_fx": false` in `settings.json` turns all of it off.
 
@@ -50,7 +50,7 @@ The moving Deck costs processor time: about a third of one core on the author's 
 Everything below is read again when the file changes.
 
 - `backgrounds/imprint-deck3.sky.json`: `consoles` (place, size, `alpha`, `blur`, speed and line templates), `scope`, `tear` (`every`, `odds`), `wave`, `drifts`, `windows`.
-- `backgrounds/imprint.sky.json`, `engraving`: place and reach of the figure, `hold` seconds it stands, `morph` seconds the change takes, `turn` degrees a second, `order`, the two `ghosts` inks, and the `caption`.
+- `backgrounds/imprint.sky.json`, `engraving`: place and reach of the figure, `hold` seconds it stands, `morph` seconds the change takes, `turn` degrees a second, `dispersion` (how far red and blue part at its edges), `order`, and the `caption`.
 - `themes/imprint*.json`, under `colors`: `print_a` and `print_b` make a theme a print (their colors are the off-register ghosts); `print_white` softens white; `caret` gives the breathing cursor; `decode` makes new lines arrive out of noise; `ember_a`..`ember_c` give typing its sparks.
 
 How fast lines decode is in the code: `SPEED` in `src/terminal/gold/decode.rs`.

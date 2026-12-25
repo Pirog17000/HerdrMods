@@ -142,12 +142,11 @@ fs.writeFileSync(home + 'backgrounds/imprint.sky.json', JSON.stringify({
   size: [W, H],
   // the patched app: the sheet without the ring, and figures that turn on it
   bare: 'imprint.bare.png',
-  frame: 66,
+  frame: 40,
   engraving: {
     x: +(W * 0.715).toFixed(1), y: +(H * 0.43).toFixed(1), r: +(H * 0.418).toFixed(1), pitch: 9,
-    hold: 45, morph: 3, turn: 1.2,
-    order: ['ring', 'knot', 'cube', 'mobius', 'shell', 'gimbal', 'hourglass', 'spring'],
-    ghosts: ['#be6054', '#5478b0'],
+    hold: 45, morph: 3, turn: 1.2, dispersion: 3,
+    order: ['ring', 'cube', 'knot', 'mobius', 'rhombus', 'sphere'],
     caption: { left: [+(W * 0.4).toFixed(1), +(H * 0.9).toFixed(1)], right: [+(W * 0.93).toFixed(1), +(H * 0.9).toFixed(1)], size: 17, every: 16 },
   },
   drifts: [

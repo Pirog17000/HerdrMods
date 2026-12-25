@@ -1,0 +1,13 @@
+Shaft mod for Herdr
+Copyright 2026 Michael Susha aka Pirog
+
+Parts of this folder are changed copies of files from herdr-app
+(https://github.com/herdrdev/herdr-app), version 0.1.21, Apache License 2.0:
+
+  home/layouts/shaft.json          from layout "main"
+  home/mods/shaft-tabs/            from mod "sheet-tabs"
+  home/mods/shaft-side/            from mod "sheet-side"
+  home/mods/shaft-pane/            from mod "sheet-pane"
+  patch/                           changes to the herdr-app source
+
+This is an unofficial mod, not affiliated with or endorsed by the Herdr project.

@@ -41,7 +41,7 @@ git apply path/to/Imprint/patch/herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
-This patch is the newest build of the three mods: it serves [Moria](../Moria/) and [Phosphor](../Phosphor/) too, each effect set following the theme. It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
+This patch serves [Moria](../Moria/) and [Phosphor](../Phosphor/) too, each effect set following the theme. [Shaft](../Shaft/)'s patch is newer and serves this mod as well. It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
 
 The moving Deck costs processor time: about a third of one core on the author's machine with the window in front and full of text. `"gold_fx": false` in `settings.json` turns all of it off.
 

@@ -1,0 +1,41 @@
+{
+ "size": [
+  2217,
+  1533
+ ],
+ "bare": "iris.bare.svg",
+ "anchored": true,
+ "frame": 50,
+ "glass": {
+  "blur": 7,
+  "clear": 2,
+  "every": 24,
+  "takes": 8,
+  "grain": [
+   2,
+   3.5
+  ]
+ },
+ "scanline": {
+  "every": [
+   14,
+   30
+  ],
+  "takes": 8,
+  "height": 300,
+  "spread": 5
+ },
+ "stage": {
+  "hold": 90,
+  "glitch": 1.3,
+  "order": [
+   "iris",
+   "history",
+   "logs"
+  ],
+  "ink": "#7ff5dc",
+  "accent": "#22e62e",
+  "paper": "#010508",
+  "alpha": 0.58
+ }
+}

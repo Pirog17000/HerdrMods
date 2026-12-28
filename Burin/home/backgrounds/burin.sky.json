@@ -1,0 +1,138 @@
+{
+ "size": [
+  2217,
+  1533
+ ],
+ "bare": "burin.bare.svg",
+ "frame": 33,
+ "glass": {
+  "blur": 2,
+  "clear": 0,
+  "every": 26,
+  "takes": 9,
+  "grain": [
+   1.5,
+   2.5
+  ]
+ },
+ "burin": {
+  "sway": 0.024,
+  "hold": 90,
+  "morph": 4.5,
+  "ink": "#ded6c4",
+  "paper": "#0c0c0c",
+  "veil": [
+   0.5,
+   0.3,
+   0.12
+  ],
+  "views": [
+   {
+    "swell": 0.36
+   },
+   {
+    "plates": [
+     {
+      "file": "burin/wood-air.burin",
+      "ink": 0.3,
+      "depth": 0.06,
+      "ride": [
+       0.012,
+       0.002,
+       120,
+       0
+      ]
+     },
+     {
+      "file": "burin/wood-ridge.burin",
+      "ink": 0.2,
+      "depth": 0.14
+     },
+     {
+      "file": "burin/wood-massif.burin",
+      "ink": 0.34,
+      "depth": 0.24
+     },
+     {
+      "file": "burin/wood-01.burin",
+      "ink": 0.42,
+      "depth": 0.318
+     },
+     {
+      "file": "burin/wood-02.burin",
+      "ink": 0.429,
+      "depth": 0.336
+     },
+     {
+      "file": "burin/wood-03.burin",
+      "ink": 0.439,
+      "depth": 0.36
+     },
+     {
+      "file": "burin/wood-04.burin",
+      "ink": 0.448,
+      "depth": 0.387
+     },
+     {
+      "file": "burin/wood-05.burin",
+      "ink": 0.457,
+      "depth": 0.411
+     },
+     {
+      "file": "burin/wood-06.burin",
+      "ink": 0.466,
+      "depth": 0.442
+     },
+     {
+      "file": "burin/wood-07.burin",
+      "ink": 0.476,
+      "depth": 0.48
+     },
+     {
+      "file": "burin/wood-08.burin",
+      "ink": 0.485,
+      "depth": 0.525
+     },
+     {
+      "file": "burin/wood-09.burin",
+      "ink": 0.494,
+      "depth": 0.58
+     },
+     {
+      "file": "burin/wood-10.burin",
+      "ink": 0.504,
+      "depth": 0.649
+     },
+     {
+      "file": "burin/wood-11.burin",
+      "ink": 0.513,
+      "depth": 0.729
+     },
+     {
+      "file": "burin/wood-12.burin",
+      "ink": 0.522,
+      "depth": 0.829
+     },
+     {
+      "file": "burin/wood-13.burin",
+      "ink": 0.531,
+      "depth": 0.946
+     },
+     {
+      "file": "burin/wood-14.burin",
+      "ink": 0.541,
+      "depth": 1.094
+     },
+     {
+      "file": "burin/wood-15.burin",
+      "ink": 0.55,
+      "depth": 1.27
+     }
+    ]
+   },
+   {
+    "pit": 0.32
+   }
+  ]
+ }
+}

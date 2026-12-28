@@ -1,0 +1,37 @@
+{
+  "size": [
+    2217,
+    1533
+  ],
+  "frame": 33,
+  "glass": {
+    "blur": 1.5,
+    "clear": 1.0,
+    "every": 46,
+    "takes": 14,
+    "grain": [
+      1.0,
+      1.8
+    ],
+    "lens": [
+      13,
+      26
+    ]
+  },
+  "relief": {
+    "strength": 0.86,
+    "net": 1.0,
+    "veil": [
+      0.72,
+      0.6,
+      0.18
+    ],
+    "pace": 14,
+    "sway": 1.0
+  },
+  "bloom": {
+    "strength": 0.32,
+    "reach": 70,
+    "above": 0.24
+  }
+}

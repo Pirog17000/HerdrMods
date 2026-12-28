@@ -4,14 +4,14 @@ A black tube seen close. Behind your terminal the app keeps drawing: things buil
 
 Built on Herdr **0.1.21**, used on Windows. Other systems are untested.
 
-![Shaft: a terminal over a dotted city with a turning district](../docs/shaft.jpg)
+![Shaft: a terminal over a tower drawn in scan lines](../docs/shaft.jpg)
 
 ## Screens
 
 Each stays about a minute and a half, then breaks into the next.
 
-- **Tower**: an arcology in elevation; lifts run, two and one for every agent at work, and windows burn with the processor load.
-- **City**: a skyline in dots at three depths, a mountain, and a district turning in the air, its working towers named after agents (pictured).
+- **Tower**: an arcology in elevation; lifts run, two and one for every agent at work, and windows burn with the processor load (pictured).
+- **City**: a skyline in dots at three depths, a mountain, and a district turning in the air, its working towers named after agents.
 - **Circuit**: a chip for each agent, buses to the core, pulses that multiply with the load.
 - **Herd page**: a headline of dots that flies apart into the next word, the agents as a menu, a journal of who started, finished or got stuck, load and memory as graphs.
 - **Floor plan**: a room for each agent, lit while it works; whoever works walks the corridor.
@@ -45,7 +45,7 @@ git apply path/to/Shaft/patch/herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
-All four mods carry the same patch: one build serves [Imprint](../Imprint/), [Shaft](../Shaft/), [Phosphor](../Phosphor/) and [Moria](../Moria/), each effect set following the theme.
+Every mod here carries the same patch: one build serves them all, each effect set following the theme.
 
 It changes the app's vendored Windows renderer to get a real blur behind the text (noted in `vendor/PATCHES.md`). On other systems the backdrop is drawn without it, and the processor and memory readings stay at zero there.
 

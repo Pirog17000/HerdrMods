@@ -4,3 +4,5 @@ wall-scene.ts
 gpui-kit.d.ts
 jsconfig.json
 tools/render/
+tools/work/
+__pycache__/

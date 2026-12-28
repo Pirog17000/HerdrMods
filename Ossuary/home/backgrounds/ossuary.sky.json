@@ -1,0 +1,144 @@
+{
+ "size": [
+  2217,
+  1533
+ ],
+ "bare": "ossuary.svg",
+ "frame": 50,
+ "glass": {
+  "blur": 1,
+  "clear": 0,
+  "every": 34,
+  "takes": 10,
+  "grain": [
+   2.5,
+   4
+  ]
+ },
+ "wall": {
+  "sway": 60,
+  "layers": [
+   {
+    "file": "ossuary/wall.svg",
+    "lit": "ossuary/wall-lit.svg",
+    "size": [
+     2400,
+     1680
+    ],
+    "depth": 0.2
+   },
+   {
+    "file": "ossuary/shadow.svg",
+    "size": [
+     2400,
+     1680
+    ],
+    "depth": 1.0
+   }
+  ],
+  "veil": [
+   0.46,
+   0.36,
+   0.3
+  ],
+  "shade": "#0f0c08"
+ },
+ "fittings": [
+  {
+   "node": "work-body",
+   "file": "../mods/ossuary-side/art/frame/corner-tl.svg",
+   "size": [
+    260,
+    260
+   ],
+   "hold": [
+    0,
+    0
+   ],
+   "off": [
+    -5,
+    -5
+   ]
+  },
+  {
+   "node": "work-body",
+   "file": "../mods/ossuary-side/art/frame/corner-tr.svg",
+   "size": [
+    260,
+    260
+   ],
+   "hold": [
+    1,
+    0
+   ],
+   "off": [
+    -23,
+    -5
+   ]
+  },
+  {
+   "node": "work-body",
+   "file": "../mods/ossuary-side/art/frame/corner-bl.svg",
+   "size": [
+    260,
+    260
+   ],
+   "hold": [
+    0,
+    1
+   ],
+   "off": [
+    -5,
+    5
+   ]
+  },
+  {
+   "node": "work-body",
+   "file": "../mods/ossuary-side/art/frame/corner-br.svg",
+   "size": [
+    260,
+    260
+   ],
+   "hold": [
+    1,
+    1
+   ],
+   "off": [
+    -23,
+    5
+   ]
+  },
+  {
+   "node": "work-body",
+   "file": "../mods/ossuary-side/art/frame/middle-up.svg",
+   "size": [
+    260,
+    260
+   ],
+   "hold": [
+    0.5,
+    1
+   ],
+   "off": [
+    -9,
+    5
+   ]
+  },
+  {
+   "node": "work-body",
+   "file": "../mods/ossuary-side/art/frame/middle-left.svg",
+   "size": [
+    260,
+    260
+   ],
+   "hold": [
+    1,
+    0.5
+   ],
+   "off": [
+    -23,
+    0
+   ]
+  }
+ ]
+}

@@ -14,6 +14,7 @@
     "accent": "#c6c5c1", "accent_foreground": "#141416", "solid": "#c6c5c1", "solid_foreground": "#141416",
     "working": "#d8d7d2", "blocked": "#c49e99", "done": "#93a08f", "idle": "#68686c",
     "print_a": "#be6054", "print_b": "#5478b0",
+    "strip_left": "#000000e6", "strip_right": "#00000066",
     "ember_a": "#d8d6d0", "ember_b": "#969692", "ember_c": "#6c6c6a"
   }
 }

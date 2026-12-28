@@ -1,0 +1,506 @@
+{
+ "size": [
+  2217,
+  1533
+ ],
+ "bare": "quanta.bare.svg",
+ "frame": 33,
+ "glass": {
+  "blur": 2,
+  "clear": 1,
+  "every": 40,
+  "takes": 10,
+  "grain": [
+   1.0,
+   1.8
+  ]
+ },
+ "lattice": {
+  "cell": 13,
+  "ink": "#f8cf29",
+  "grey": "#9c9b94",
+  "strength": 0.72,
+  "signs": 1.0,
+  "veil": [
+   0.66,
+   0.42,
+   0.18
+  ],
+  "sway": 16,
+  "grounds": {
+   "order": [
+    "cross",
+    "rings",
+    "slits"
+   ],
+   "hold": 95,
+   "change": 7
+  },
+  "fields": {
+   "order": [
+    "signs",
+    "slits",
+    "orbital",
+    "tunnel",
+    "beams",
+    "vortex",
+    "plate"
+   ],
+   "hold": 48,
+   "change": 6
+  },
+  "web": {
+   "strength": 0.85,
+   "drift": [
+    10,
+    34
+   ],
+   "width": 2.0,
+   "fuse": 9,
+   "joints": [
+    3,
+    8
+   ],
+   "hold": [
+    9,
+    20
+   ],
+   "change": 1.6
+  },
+  "words": {
+   "font": "Quanta Grotesk",
+   "alpha": 0.8,
+   "size": 12,
+   "share": [
+    0.12,
+    0.62
+   ],
+   "facts": [
+    [
+     "Herd:|{agents}",
+     "Working:|{working}",
+     "Waiting:|{waiting}"
+    ],
+    [
+     "Agent:|{agent}",
+     "State:|{state}"
+    ],
+    [
+     "Agent:|{agent}",
+     "Observed:|{clock}"
+    ],
+    [
+     "Processor:|{cpu} %",
+     "Memory:|{mem} %"
+    ],
+    [
+     "Changes seen:|{changes}",
+     "Idle:|{idle}"
+    ],
+    [
+     "Local time:|{clock}",
+     "Drift:|{1-9} ms"
+    ],
+    [
+     "Occupied:|{working}",
+     "Vacant:|{idle}",
+     "Levels:|{agents}"
+    ],
+    [
+     "Phase:|{0-359}°",
+     "Coherence:|0.{71-99}"
+    ],
+    [
+     "Spin:|±½",
+     "Parity:|even"
+    ],
+    [
+     "Photon:|{380-740} nm",
+     "Counted:|{1-9}{0-9}{0-9}{0-9}"
+    ],
+    [
+     "Amplitude:|0.{10-99}",
+     "Weight:|0.{10-99}",
+     "Load:|{cpu} %"
+    ],
+    [
+     "Queue:|{waiting}",
+     "Next look:|{2-59} s"
+    ]
+   ],
+   "lines": [
+    "LIGHT TRAVELS AS A WAVE AND ARRIVES AS A PARTICLE",
+    "THE HERD IS IN EVERY STATE UNTIL SOMEBODY LOOKS",
+    "NOTHING IS LOST HERE IT ONLY CHANGES PHASE",
+    "A TASK IS A WAVE ITS ANSWER IS A POINT",
+    "EACH AGENT KEEPS ITS OWN CLOCK",
+    "WHAT IS KNOWN OF PLACE IS TAKEN FROM SPEED",
+    "TWO PATHS AT ONCE ONE MARK ON THE SCREEN",
+    "TO MEASURE IS TO CHOOSE ONE OF MANY",
+    "WAVES ADD WHERE THEY AGREE AND VANISH WHERE THEY DO NOT",
+    "A WALL IS ONLY AN UNLIKELY PLACE",
+    "THE VACUUM IS NEVER QUITE AT REST",
+    "{agent} HAS LEFT ITS GROUND STATE",
+    "{working} OF {agents} ARE IN AN EXCITED STATE",
+    "COLOR IS THE ENERGY OF ONE QUANTUM"
+   ],
+   "formulas": [
+    "iħ {∂ψ|∂t} = Ĥψ",
+    "Δx Δp ≥ {ħ|2}",
+    "λ = {h|p}",
+    "E = hν",
+    "P = |ψ|^{2}",
+    "∫|ψ|^{2} dx = 1",
+    "ψ = αψ_{0} + βψ_{1}",
+    "|α|^{2} + |β|^{2} = 1",
+    "−{ħ^{2}|2m} {∂^{2}ψ|∂x^{2}} + Vψ = Eψ",
+    "T ≈ e^{−2κL}",
+    "E_{n} = −{13.6|n^{2}} eV",
+    "I = I_{0} cos^{2} {πd sinθ|λ}",
+    "[x, p] = iħ",
+    "c = {1|√(ε_{0}μ_{0})}",
+    "S = −k Σ p ln p",
+    "{1|√2} (ψ_{0} + ψ_{1})",
+    "e^{i(kx − ωt)}",
+    "d sinθ = nλ",
+    "ΔE Δt ≥ {ħ|2}"
+   ],
+   "titles": {
+    "hold": 19,
+    "fields": {
+     "slits": [
+      [
+       "Two slits",
+       "Paths:|2",
+       "Photons at a time:|1",
+       "Seen on screen:|{1000-9999}"
+      ],
+      [
+       "Fringes",
+       "Bright:|d sinθ = nλ",
+       "Which way:|not asked"
+      ]
+     ],
+     "orbital": [
+      [
+       "Orbital",
+       "Two states at once:|ψ₁ + ψ₂",
+       "Beat:|ΔE / ħ"
+      ],
+      [
+       "Electron",
+       "Found:|where it is dense",
+       "Orbits:|none"
+      ]
+     ],
+     "plate": [
+      [
+       "Standing",
+       "Modes:|3:2 ↔ 5:2",
+       "Nodes:|still"
+      ],
+      [
+       "Resonance",
+       "Tones:|2",
+       "Fits:|whole waves only"
+      ]
+     ],
+     "tunnel": [
+      [
+       "Tunnel",
+       "Barrier:|V > E",
+       "Turned back:|0.{72-78}",
+       "Found behind:|0.{22-28}"
+      ],
+      [
+       "Through",
+       "Climbed over:|no",
+       "Passed:|yes"
+      ]
+     ],
+     "signs": [
+      [
+       "Quanta",
+       "Herd:|{agents}",
+       "Working:|{working}",
+       "Waiting:|{waiting}"
+      ],
+      [
+       "Notation",
+       "State:|ψ",
+       "Wavelength:|λ",
+       "Action:|ħ"
+      ]
+     ],
+     "vortex": [
+      [
+       "Twist",
+       "Turns in a wave:|3",
+       "Momentum:|3ħ",
+       "Middle:|dark"
+      ],
+      [
+       "Vortex",
+       "Arms:|3",
+       "Carries:|a turn"
+      ]
+     ],
+     "beams": [
+      [
+       "Optical trap",
+       "Beams:|3",
+       "Angle:|120°"
+      ],
+      [
+       "Crystal",
+       "Made of:|light",
+       "Atoms:|one to a site"
+      ]
+     ]
+    },
+    "any": [
+     [
+      "Herd",
+      "Heads:|{agents}",
+      "Working:|{working}",
+      "Waiting:|{waiting}"
+     ],
+     [
+      "Photon",
+      "Mass at rest:|0",
+      "Charge:|0",
+      "Spin:|1"
+     ],
+     [
+      "Entangled",
+      "Apart:|any distance",
+      "Alone:|random",
+      "Together:|agreed"
+     ],
+     [
+      "E = hν",
+      "Energy:|of one quantum"
+     ],
+     [
+      "{clock}",
+      "Local time:|now",
+      "Agents up:|{agents}"
+     ],
+     [
+      "At work",
+      "Agents:|{working}",
+      "Processor:|{cpu} %"
+     ],
+     [
+      "Spectrum",
+      "Red:|700 nm",
+      "Green:|530 nm",
+      "Violet:|400 nm"
+     ],
+     [
+      "Collapse",
+      "Before:|many",
+      "After:|one"
+     ],
+     [
+      "e^{iπ} + 1 = 0",
+      "Terms:|five",
+      "Left over:|nothing"
+     ],
+     [
+      "{cpu} %",
+      "Processor:|now",
+      "Memory:|{mem} %"
+     ],
+     [
+      "Grazing",
+      "Idle:|{idle}",
+      "Hurry:|none"
+     ],
+     [
+      "Coherent",
+      "Phase:|locked",
+      "Beam:|narrow"
+     ],
+     [
+      "Uncertain",
+      "Place:|known",
+      "Speed:|therefore not"
+     ],
+     [
+      "137",
+      "Fine structure:|1 / 137.036",
+      "Unit:|none"
+     ],
+     [
+      "{working} / {agents}",
+      "Working:|of all",
+      "Waiting:|{waiting}"
+     ],
+     [
+      "Roll call",
+      "Present:|{agents}",
+      "Absent:|0"
+     ],
+     [
+      "Refraction",
+      "Glass:|1.52",
+      "Water:|1.33",
+      "Diamond:|2.42"
+     ],
+     [
+      "Vacuum",
+      "Particles:|0",
+      "Energy:|½ ħω"
+     ],
+     [
+      "{h|2π}",
+      "Written:|ħ",
+      "Value:|1.055 × 10⁻³⁴ J s"
+     ],
+     [
+      "{mem} %",
+      "Memory:|taken",
+      "Left:|enough"
+     ],
+     [
+      "Shepherd",
+      "Watching:|you",
+      "Awaited by:|{waiting}"
+     ],
+     [
+      "Polarized",
+      "Angle:|{0-179}°",
+      "Passed:|cos²θ"
+     ],
+     [
+      "Decay",
+      "When:|by chance",
+      "How many:|by law"
+     ],
+     [
+      "299 792 458",
+      "Metres:|in a second",
+      "Error:|none, by definition"
+     ],
+     [
+      "{changes}",
+      "Changes:|since start",
+      "Last seen:|{clock}"
+     ],
+     [
+      "Lead",
+      "Agent:|{agent}",
+      "State:|{state}"
+     ],
+     [
+      "Afterglow",
+      "Sky:|2.725 K",
+      "Age:|13.8 bn years"
+     ],
+     [
+      "Observer",
+      "Role:|not neutral"
+     ],
+     [
+      "λ = {h|p}",
+      "Every body:|has a wave"
+     ],
+     [
+      "Pasture",
+      "Taken:|{working}",
+      "Free:|{idle}"
+     ],
+     [
+      "Shadow",
+      "Edge:|never sharp"
+     ],
+     [
+      "Spin ½",
+      "Full turn:|720°",
+      "States:|2"
+     ],
+     [
+      "π",
+      "3.14159 26535:|89793",
+      "Pattern:|not found"
+     ],
+     [
+      "Handoff",
+      "From:|{agent}",
+      "To:|you"
+     ],
+     [
+      "21 cm",
+      "Hydrogen:|1420 MHz"
+     ],
+     [
+      "Superposed",
+      "Here:|yes",
+      "There:|yes"
+     ],
+     [
+      "√−1",
+      "Real:|no",
+      "Needed:|always"
+     ],
+     [
+      "Strays",
+      "Lost:|0",
+      "Found:|{agents}"
+     ],
+     [
+      "Redshift",
+      "Going:|away"
+     ],
+     [
+      "Ground",
+      "Level:|n = 1",
+      "Below it:|nothing"
+     ],
+     [
+      "ΔxΔp ≥ {ħ|2}",
+      "Best case:|equal"
+     ],
+     [
+      "Excited",
+      "Agents:|{working} of {agents}",
+      "Changes seen:|{changes}"
+     ],
+     [
+      "Interference",
+      "In step:|bright",
+      "Out of step:|dark"
+     ],
+     [
+      "Leap",
+      "Between:|nowhere",
+      "Takes:|one quantum"
+     ],
+     [
+      "S = k ln W",
+      "Order:|rare",
+      "Disorder:|likely"
+     ],
+     [
+      "Bosons",
+      "In one state:|any number"
+     ],
+     [
+      "∞ − ∞",
+      "Result:|depends"
+     ],
+     [
+      "Fermions",
+      "In one state:|one"
+     ],
+     [
+      "ψ^{*}ψ",
+      "Never below:|0",
+      "Sums to:|1"
+     ]
+    ]
+   }
+  }
+ }
+}

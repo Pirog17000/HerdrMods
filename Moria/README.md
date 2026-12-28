@@ -2,9 +2,7 @@
 
 A dwarven hall for Herdr: near-black blue stone, parchment text, gold accents.
 
-![The backdrop: an ASCII cavern with a bridge, gold runes on the pillars and embers below](docs/preview.png)
-
-*The backdrop alone, without the window on top of it.*
+![Moria: a terminal in a dwarven hall, a wizard and four travellers walking along its foot](../docs/moria.jpg)
 
 Built on Herdr **0.1.21**, used on Windows. Other systems are untested.
 
@@ -37,7 +35,7 @@ git apply path/to/Moria/patch/moria-herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
-All four mods carry the same patch: one build serves [Imprint](../Imprint/), [Shaft](../Shaft/), [Phosphor](../Phosphor/) and [Moria](../Moria/), each effect set following the theme.
+Every mod here carries the same patch: one build serves them all, each effect set following the theme.
 
 Run `target/release/herdr-app`. A source build does not update itself.
 

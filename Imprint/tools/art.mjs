@@ -92,7 +92,8 @@ function marks() {
 }
 
 // Uneven ink, grain, and red and blue parting towards the edges.
-function press() {
+// "rough" is how much of the grain is baked in; the patched app adds moving noise.
+function press(rough = 15) {
   const src = c.getImageData(0, 0, PW, PH), out = c.createImageData(PW, PH)
   const s = src.data, o = out.data, mx = PW / 2, my = PH / 2
   const soft = new Float32Array(97 * 68).map(() => rnd() - 0.5)
@@ -102,7 +103,7 @@ function press() {
       const dx = (x - mx) / mx, dy = (y - my) / my, r = dx * dx + dy * dy
       const sx = Math.round(dx * r * 2.6), sy = Math.round(dy * r * 2.6)
       const at = (ox, oy, k) => s[(Math.min(PH - 1, Math.max(0, y + oy)) * PW + Math.min(PW - 1, Math.max(0, x + ox))) * 4 + k]
-      const grain = (rnd() - 0.5) * 15 + mottle(x, y) * 6
+      const grain = (rnd() - 0.5) * rough + mottle(x, y) * 6
       // darker where the sidebar and the input sit
       const dim = (1 - 0.34 * Math.max(0, 1 - x / (PW * 0.24))) * (1 - 0.3 * Math.max(0, (y / PH - 0.72) / 0.28)) * (1 - 0.16 * r * r / 2)
       const i = (y * PW + x) * 4
@@ -113,12 +114,12 @@ function press() {
 }
 
 if (LAYER === 'base') { box(0, 0, PW, PH, '#1c1c1e'); engraving(true); marks(); dust(1500, 0.34); press() }
-if (LAYER === 'bare') { box(0, 0, PW, PH, '#1c1c1e'); dust(1500, 0.34); press() }
+if (LAYER === 'bare') { box(0, 0, PW, PH, '#1c1c1e'); dust(1500, 0.34); press(7) }
 if (LAYER === 'dust0') dust(190, 0.5)
 if (LAYER === 'dust1') dust(110, 0.34)
 `
 
-for (const [layer, file] of [['base', 'imprint.png'], ['bare', 'imprint.bare2.png'], ['dust0', 'imprint.dust0.png'], ['dust1', 'imprint.dust1.png']]) {
+for (const [layer, file] of [['base', 'imprint.png'], ['bare', 'imprint.bare3.png'], ['dust0', 'imprint.dust0.png'], ['dust1', 'imprint.dust1.png']]) {
   render('backgrounds/' + file, W, H, `<canvas style="display:block"></canvas><script>const LAYER='${layer}', PW=${W}, PH=${H}</script><script>${draw}</script>`)
 }
 
@@ -175,9 +176,12 @@ for (let col = 0; col < 18; col++) for (let row = 0; row < 5; row++) {
 fs.writeFileSync(home + 'backgrounds/imprint.sky.json', JSON.stringify({
   size: [W, H],
   // the patched app: the sheet without the ring, and figures that turn on it
-  bare: 'imprint.bare2.png',
-  // a soft line down the window every 5 to 8 seconds, parting the colors
-  scanline: { every: [5, 8], takes: 4.5, height: 50, spread: 7 },
+  bare: 'imprint.bare3.png',
+  // a soft wide band going slowly down the window, 5 to 8 seconds after the
+  // last has left; under it the colors part four times as far
+  scanline: { every: [5, 8], takes: 13.5, height: 250, spread: 10 },
+  // noise that moves, over the paper's own
+  glass: { blur: 0, clear: 0, every: 20, takes: 7, grain: [3, 4] },
   anchored: true,
   pieces,
   frame: 40,

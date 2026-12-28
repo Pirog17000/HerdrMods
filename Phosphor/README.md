@@ -2,9 +2,7 @@
 
 A 1980s tube over a city at night: rain on a megacity behind the window, neon in the terminal, a chrome-striped mark in the sidebar.
 
-![The backdrop: storm clouds lit by lightning over a megacity with a stepped pyramid, neon signs and a projected koi](docs/preview.png)
-
-*The backdrop alone, without the window on top of it.*
+![Phosphor: a terminal over a rainy megacity with a projected koi](../docs/phosphor.jpg)
 
 Built on Herdr **0.1.21**, used on Windows. Other systems are untested.
 
@@ -31,7 +29,7 @@ git apply path/to/Phosphor/patch/herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
-All four mods carry the same patch: one build serves [Imprint](../Imprint/), [Shaft](../Shaft/), [Phosphor](../Phosphor/) and [Moria](../Moria/), each effect set following the theme. Thumbnails work in every theme: beside `[image] path` lines, and for pasted pictures. It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
+Every mod here carries the same patch: one build serves them all, each effect set following the theme. Thumbnails work in every theme: beside `[image] path` lines, and for pasted pictures. It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
 
 `"gold_fx": false` in `settings.json` turns off the drawing over terminals, the glow and the weather.
 

@@ -26,4 +26,34 @@ A quiet technical print: graphite with an engraved ring, or a dusty teal deck wi
 
 A black screen drawn live: a tower, a circuit, a floor plan and a station in scan lines, a city in dots and your agents' own journal, breaking into one another through interference.
 
-[![Shaft: a terminal over a dotted city with a turning district](docs/shaft.jpg)](Shaft/)
+[![Shaft: a terminal over a tower drawn in scan lines](docs/shaft.jpg)](Shaft/)
+
+## [Iris](Iris/)
+
+An operating system from a film that was never made: folder panels in teal and blue over dark windows, a great iris turning among them.
+
+[![Iris: a terminal over dark panels with a great turning iris](docs/iris.jpg)](Iris/)
+
+## [Burin](Burin/)
+
+Engravings after the burin of Gustave Doré, white lines on black paper, under a hatched gold name.
+
+[![Burin: a terminal over an engraved pit of seven circles](docs/burin.jpg)](Burin/)
+
+## [Ossuary](Ossuary/)
+
+Forged iron and bone: a crest, a shield for every space, plates that glow red hot, and an old wall behind the text. All of it is vector drawing.
+
+[![Ossuary: a terminal in a forged iron frame with skulls at its corners](docs/ossuary.jpg)](Ossuary/)
+
+## [Quanta](Quanta/)
+
+A Swiss poster on quantum physics in black, grey and yellow: slabs, discs and a lattice of small signs with wave fields running through it.
+
+[![Quanta: a terminal over a black and yellow poster with fields of small signs](docs/quanta.jpg)](Quanta/)
+
+## [Massif](Massif/)
+
+Mountains drawn in neon lines: islands in a black ocean that pass by at an even pace, always one way.
+
+[![Massif: a terminal over neon mountains drawn in lines, a net with pluses above them](docs/massif.jpg)](Massif/)

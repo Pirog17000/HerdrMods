@@ -90,6 +90,7 @@ scene = {
     "bare": "quanta.bare.svg",
     "frame": 33,
     "glass": {"blur": 2, "clear": 1, "every": 40, "takes": 10, "grain": [1.0, 1.8]},
+    "calm": {"blur": 0.85, "light": 0.7, "cap": 0.19, "reach": 0.5},
     "lattice": {
         "cell": 13,
         "ink": "#f8cf29",

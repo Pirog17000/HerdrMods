@@ -45,6 +45,7 @@
     "line": "#7a45c4",
     "caret": "#e45cf5",
     "decode": "#7a4fd0",
+    "text_shade": "#00000080",
     "strip_left": "#000000e6",
     "strip_right": "#00000066"
   }

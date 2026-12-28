@@ -15,6 +15,12 @@
    1.8
   ]
  },
+ "calm": {
+  "blur": 0.85,
+  "light": 0.7,
+  "cap": 0.19,
+  "reach": 0.5
+ },
  "lattice": {
   "cell": 13,
   "ink": "#f8cf29",

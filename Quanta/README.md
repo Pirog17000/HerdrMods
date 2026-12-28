@@ -46,7 +46,7 @@ The lattice and the web are drawn on Windows only. `"gold_fx": false` in `settin
 
 ## Tuning
 
-Read again when the file changes, in `backgrounds/quanta.sky.json`, under `lattice`: `fields` and `grounds` (`order`, `hold` and `change` seconds), `cell` (px), `strength`, `signs`, `veil` (the shade at the left, middle and right, 0 to 1), `web`, `words`. `python tools/scene.py` writes the file anew, all its words included.
+Read again when the file changes, in `backgrounds/quanta.sky.json`, under `lattice`: `fields` and `grounds` (`order`, `hold` and `change` seconds), `cell` (px), `strength`, `signs`, `veil` (the shade at the left, middle and right, 0 to 1), `web`, `words`. Beside it, `calm` is the poster under text: `blur` in px, `light` it keeps, `cap` on what is brightest, `reach` (how far around text, 1 is about 150 px). `python tools/scene.py` writes the file anew, all its words included.
 
 `python tools/preview.py out.png field=1 ground=0` draws the shader without building the app, with Chrome and the patched source (`HERDR_SOURCE` says where it is).
 

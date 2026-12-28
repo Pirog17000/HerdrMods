@@ -29,7 +29,7 @@ git apply path/to/Phosphor/patch/herdr-0.1.21.patch
 cargo build --release --locked -p herdr-app
 ```
 
-Every mod here carries the same patch: one build serves them all, each effect set following the theme. Thumbnails work in every theme: beside `[image] path` lines, and for pasted pictures. It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
+Every mod here carries the same patch: one build serves them all, each effect set following the theme. Thumbnails work in every theme: beside any line that holds the path of a picture, and for pasted pictures; Ctrl+click on such a path opens it over the pane. It also carries the keyboard navigation and Claude Code key fixes listed for Moria.
 
 `"gold_fx": false` in `settings.json` turns off the drawing over terminals, the glow and the weather.
 

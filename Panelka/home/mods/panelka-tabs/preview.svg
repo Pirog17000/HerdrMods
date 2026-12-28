@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 92" shape-rendering="crispEdges">
+  <rect width="144" height="92" fill="black"/>
+  <path fill="white" opacity=".18" d="M36 44h32v48H36zM76 52h68v40H76z"/>
+  <path fill="white" opacity=".7" d="M36 42h32v2H36zM74 50h70v2H74zM40 40h6v2h-6zM92 48h8v2h-8z"/>
+  <path fill="white" opacity=".9" d="M82 58h6v6h-6zM106 58h6v6h-6zM130 70h6v6h-6zM94 82h6v6h-6zM42 62h6v6h-6zM56 74h6v6h-6z"/>
+  <path fill="white" opacity=".3" d="M94 58h6v6h-6zM118 58h6v6h-6zM130 58h6v6h-6zM82 70h6v6h-6zM94 70h6v6h-6zM106 70h6v6h-6zM118 70h6v6h-6zM82 82h6v6h-6zM106 82h6v6h-6zM118 82h6v6h-6zM42 50h6v6h-6zM56 50h6v6h-6zM56 62h6v6h-6zM42 74h6v6h-6zM120 14h4v34h-4zM130 22h4v26h-4z"/>
+  <path fill="white" opacity=".6" d="M48 12h2v2h-2zM66 24h2v2h-2zM84 10h2v2h-2zM100 30h2v2h-2zM54 32h2v2h-2zM6 7h22v3H6zM8 25h18v2H8zM8 32h14v2H8zM8 39h18v2H8zM8 54h16v2H8zM8 61h18v2H8z"/>
+</svg>

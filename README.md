@@ -57,3 +57,9 @@ A Swiss poster on quantum physics in black, grey and yellow: slabs, discs and a 
 Mountains drawn in neon lines: islands in a black ocean that pass by at an even pace, always one way.
 
 [![Massif: a terminal over neon mountains drawn in lines, a net with pluses above them](docs/massif.jpg)](Massif/)
+
+## [Panelka](Panelka/)
+
+A yard among five-storey panel houses on a cold winter night, in few inks and Bayer's dither. Every agent is a window.
+
+[![Panelka: a terminal over a dithered winter yard between panel houses, some windows lit](docs/panelka.jpg)](Panelka/)

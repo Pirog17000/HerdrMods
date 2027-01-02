@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Mezzotint pane",
+  "cloned_from": {
+    "name": "sheet-pane",
+    "version": "0.1.21"
+  }
+}

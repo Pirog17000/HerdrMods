@@ -1,0 +1,18 @@
+{
+  "size": [2217, 1533],
+  "frame": 33,
+  "palindrome": {
+    "wall": "palindrome.wall.json",
+    "pace": 70,
+    "light": 0.5,
+    "ground": 0.0225,
+    "grain": 0.035,
+    "deep": 1.0,
+    "pulse": [0.35, 0.8],
+    "plate": 0.85,
+    "accent": "#e8e9e5",
+    "font": "Geist Mono",
+    "print": 1.0
+  },
+  "calm": { "blur": 0, "light": 0.8, "cap": 1, "reach": 0.32 }
+}

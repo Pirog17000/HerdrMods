@@ -1,0 +1,77 @@
+<!doctype html><!-- Michael Susha aka Pirog, 2026 --><meta charset=utf8><title>Palindrome</title>
+<style>
+@font-face{font-family:"Geist Mono";src:url("@FONT@");font-weight:100 900}
+*{box-sizing:border-box}body{margin:0;width:var(--w,100vw);background:#080808;color:#d9dad6;font:14px "Geist Mono","JetBrains Mono",Consolas,monospace;overflow:hidden;height:100vh}.print{position:fixed;color:#8f918c;opacity:.62;font-size:12px;letter-spacing:.09em;filter:blur(.35px)}
+#c,#ink{position:fixed;left:0;top:0}
+.side{position:fixed;left:0;top:0;height:var(--h,100vh);width:260px;background:#080808d9;border-right:1px solid #ffffff1c;padding:14px 16px}
+.row{display:flex;align-items:center;gap:11px;height:32px;margin:0 -8px;padding:0 8px;color:#a3a5a0}.row b{margin-left:auto;font-weight:400;color:#70726d}
+.row i{width:9px;height:9px;border-radius:2px}.row canvas{margin-left:0}.s{margin:12px 0 2px;color:#c9cac6}.foot{position:absolute;left:16px;right:16px;bottom:26px}.on{background:#ffffff17;color:#fff}.h{color:#7f817c;margin:22px 0 6px;display:flex;justify-content:space-between}.w{color:var(--a)}
+.tabs{position:fixed;left:260px;right:0;top:0;height:44px;background:#080808cc;border-bottom:1px solid #ffffff1c;display:flex}
+.tab{display:flex;gap:11px;align-items:center;padding:0 18px;border-right:1px solid #ffffff1c;color:#fff;background:#ffffff14}.tab.off{background:none;color:#8a8c87}
+
+pre{position:fixed;left:284px;top:76px;margin:0;font:15px/22px "Geist Mono","JetBrains Mono",Consolas,monospace;color:#e4e5e1}
+.g{background:linear-gradient(90deg,#17301fe6,#17301f66)}.r{background:linear-gradient(90deg,#3a1a18e6,#3a1a1866)}.m{color:#8d8f8a}.cur{background:var(--a)}
+#mark{height:46px;font:600 30px/23px "Geist Mono";letter-spacing:.34em;color:#e8e9e5}#mark b{display:block;height:23px;overflow:hidden}#mark b+b{transform:scaleY(-1);opacity:.28}
+#e{position:fixed;left:300px;top:500px;color:red;font-size:13px}canvas.i{image-rendering:pixelated}
+</style><body><canvas id=c></canvas><canvas id=ink></canvas>
+<div class=side><div id=mark><b>HERDR</b><b>HERDR</b></div><div class=h>Spaces</div><div class="row "><i style="background:#b9ad84"></i>relay</div><div class="row "><i style="background:#7f99a3"></i>warden</div><div class="row "><i style="background:#a18f9c"></i>scout</div><div class="row on"><i style="background:#93a894"></i>atlas</div><div class="row "><i style="background:#b5674c"></i>forge</div><div class=foot><div class=h>Agents<span>5</span></div><div class="s w">Needs you</div><div class="row ">warden<b>1m</b><canvas class=i data-l=.95 data-w=1></canvas></div><div class=s>Done</div><div class="row ">forge<b>1m</b><canvas class=i data-l=1.1></canvas></div><div class=s>Working</div><div class="row on">atlas<b>1m</b><canvas class=i data-l=work></canvas></div><div class="row ">scout<b>2m</b><canvas class=i data-l=work></canvas></div><div class="row ">relay<b>4m</b><canvas class=i data-l=work></canvas></div></div></div>
+<div class=tabs><div class=tab><canvas class=i data-l=work></canvas>atlas</div><div class="tab off"><canvas class=i data-l=.12></canvas>scout</div></div>
+<pre>&gt; make the queue drain before shutdown
+
+* Read src/queue.rs (214 lines)
+
+* The worker stops at the signal and leaves what is queued.
+  It should stop taking new work, finish the rest, then exit.
+
+<span class=r>  88 -      if stop.is_set() { break }                      </span>
+<span class=g>  88 +      if stop.is_set() &amp;&amp; queue.is_empty() { break }  </span>
+
+* Bash(cargo test queue)
+<span class=m>  test result: ok. 12 passed; 0 failed</span>
+
+Done: the queue now drains on shutdown.
+
+&gt; <span class=cur> </span></pre><div id=e></div>
+<script>
+// keys 1..5 pick a scene, 0 lets them take turns, H hides the interface
+const q=Object.fromEntries(new URLSearchParams(location.hash.slice(1))),A=(q.accent||'232,233,229').split(',').map(Number)
+document.body.style.setProperty('--a',`rgb(${A})`)
+if(q.h){document.body.style.setProperty('--h',q.h+'px');document.body.style.height=q.h+'px'}
+const g=c.getContext('webgl2',{preserveDrawingBuffer:true,alpha:false}),p=g.createProgram()
+const add=(k,t)=>{const x=g.createShader(k);g.shaderSource(x,t);g.compileShader(x);if(!g.getShaderParameter(x,g.COMPILE_STATUS))e.textContent+=g.getShaderInfoLog(x);g.attachShader(p,x)}
+add(g.VERTEX_SHADER,`#version 300 es
+void main(){vec2 q=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(q*2.-1.,0,1);}`)
+add(g.FRAGMENT_SHADER,`#version 300 es
+precision highp float;precision highp int;out vec4 o;uniform vec4 lat[4];uniform vec2 size;uniform sampler2D table;
+#define sat(x) clamp(x,0.,1.)
+#define MIR_ROW(n) texelFetch(table,ivec2(int(n)%64,int(n)/64),0)
+@SHADER@
+void main(){o=mir_scene(vec2(gl_FragCoord.x,size.y-gl_FragCoord.y));}`)
+g.linkProgram(p);g.useProgram(p)
+const U=n=>g.getUniformLocation(p,n)
+g.bindTexture(g.TEXTURE_2D,g.createTexture());for(const k of [g.TEXTURE_MIN_FILTER,g.TEXTURE_MAG_FILTER])g.texParameteri(g.TEXTURE_2D,k,g.NEAREST)
+// 1..5 go straight to a form, space held is eight times faster, H hides the interface
+let jump=+(q.form||0),fast=false,last=0,at=0
+onkeydown=x=>{if(x.key>='1'&&x.key<='5')at=Math.ceil(at/5)*5+(+x.key-1)+.28;if(x.key===' '){fast=true;x.preventDefault()}if('hHр'.includes(x.key))document.querySelectorAll('.side,.tabs,pre').forEach(n=>n.hidden=!n.hidden)}
+onkeyup=x=>{if(x.key===' ')fast=false}
+const B=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5]
+function icons(t){document.querySelectorAll('canvas.i').forEach((n,k)=>{const s=4,x=n.getContext('2d');if(n.width!==16)n.width=n.height=16;x.clearRect(0,0,16,16)
+const l=n.dataset.l==='work'?.5+.38*Math.sin(t*1.6+k):+n.dataset.l
+for(let i=0;i<16;i++){const a=Math.max(0,Math.min(1,(l-B[i]/16)*9));x.fillStyle=n.dataset.w?`rgba(${A},${.14+.86*a})`:`rgba(232,233,229,${.12+.88*a})`;x.fillRect(i%4*s,(i>>2)*s,3,3)}})}
+@DRIVER@
+function print(w,h,t){const n=document.getElementById('ink');if(n.width!==w||n.height!==h){n.width=w;n.height=h}const x=n.getContext('2d');x.clearRect(0,0,w,h)
+const L=290,R=w-28,T=72,D=h-30;x.strokeStyle=x.fillStyle='rgba(190,192,186,.42)';x.lineWidth=1
+for(const [X,Y,a,b] of [[R,T,-1,1],[L,D-26,1,-1],[R,D-26,-1,-1]]){x.beginPath();x.moveTo(X+a*22+.5,Y+.5);x.lineTo(X+.5,Y+.5);x.lineTo(X+.5,Y+b*22+.5);x.stroke()}
+for(let X=L,i=0;X<=R;X+=8,i++)x.fillRect(X,D-(i%7?4:9),1,i%7?4:9)
+x.font='12px "Geist Mono","JetBrains Mono",Consolas,monospace';x.textAlign='right'
+const pad=(s,X,Y)=>{const m=x.measureText(s).width;x.fillStyle='rgba(8,8,8,.78)';x.fillRect(X-m-6,Y-13,m+12,18);x.fillStyle='rgba(206,208,202,.62)';x.fillText(s,X,Y)}
+pad('CPU 45   MEM 60   HERD 3 / 5',R-14,D-40)
+x.fillStyle=`rgba(${A},.85)`;x.fillRect(L+Math.round((R-L)*.45/8)*8-1,D-13,3,13)}
+function draw(ms){const t=q.t!==undefined?+q.t:ms/1e3,w=+(q.w||innerWidth),h=+(q.h||innerHeight)
+if(c.width!==w||c.height!==h){c.width=w;c.height=h;g.viewport(0,0,w,h)}
+at+=(t-last)*(fast?8:1)/PACE;last=t;const T=q.t!==undefined?t:t+300,u=(h-44)/128,rows=wall(T,u,q.t!==undefined?jump+t/PACE:at+jump+.28)
+g.uniform2f(U('size'),w,h);g.uniform4fv(U('lat'),[T,u,(260+w)/2,(44+h)/2,1,+(q.light||1),+(q.ground||.045),+(q.grain||.035),+(q.busy||.8),.45,.6,+(q.deep||1),1e5,1,1+2*PARTS.length,1])
+g.texImage2D(g.TEXTURE_2D,0,g.RGBA32F,64,Math.ceil(rows.length/256),0,g.RGBA,g.FLOAT,new Float32Array(Math.ceil(rows.length/256)*256).map((_,i)=>rows[i]||0))
+g.drawArrays(g.TRIANGLES,0,3);icons(t);print(w,h,t);if(q.t===undefined)requestAnimationFrame(draw)}
+requestAnimationFrame(draw)
+</script>

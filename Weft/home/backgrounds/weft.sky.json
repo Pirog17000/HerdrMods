@@ -1,0 +1,23 @@
+{
+  "size": [2217, 1533],
+  "frame": 33,
+  "weft": {
+    "row": 11,
+    "ink": [0.36, 0.50, 0.62],
+    "grid": 0.5,
+    "points": 0.3,
+    "print": 0.6,
+    "hold": 12,
+    "change": 20,
+    "sway": 0.6,
+    "plate": 0.6,
+    "ground": "#0a0c0b",
+    "thread": "#a4f23a",
+    "dash": "#4fd69a",
+    "wait": "#ff9a3c",
+    "font": "Geist Mono"
+  },
+  "bloom": { "strength": 0.9, "reach": 90, "above": 0.16, "tube": true },
+  "glass": { "blur": 2, "clear": 2, "every": 46, "takes": 14, "grain": [1.5, 2.2] },
+  "calm": { "blur": 1.2, "light": 0.62, "cap": 0.36, "reach": 0.15 }
+}

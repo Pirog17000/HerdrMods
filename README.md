@@ -63,3 +63,21 @@ Mountains drawn in neon lines: islands in a black ocean that pass by at an even 
 A yard among five-storey panel houses on a cold winter night, in few inks and Bayer's dither. Every agent is a window.
 
 [![Panelka: a terminal over a dithered winter yard between panel houses, some windows lit](docs/panelka.jpg)](Panelka/)
+
+## [Mezzotint](Mezzotint/)
+
+One grid and five drawings that turn into one another step by step, black and white with a single orange.
+
+[![Mezzotint: a terminal over a dark grid of round cells, one of them orange](docs/mezzotint.jpg)](Mezzotint/)
+
+## [Palindrome](Palindrome/)
+
+A wall of dark machinery, the same from both sides, always on its way from one plan to the next.
+
+[![Palindrome: a terminal over a mirrored wall of dark plates and rods](docs/palindrome.jpg)](Palindrome/)
+
+## [Weft](Weft/)
+
+A survey of some ground in thin lines of lime and green. Agents raise it where they work, and turn it orange where they wait.
+
+[![Weft: a terminal over a terrain drawn in thin green profiles, one place orange](docs/weft.jpg)](Weft/)

@@ -1,0 +1,89 @@
+<!doctype html><!-- Michael Susha aka Pirog, 2026 --><meta charset=utf8><title>Mezzotint</title>
+<style>
+@font-face{font-family:"Geist Mono";src:url("@FONT@");font-weight:100 900}
+*{box-sizing:border-box}body{margin:0;width:var(--w,100vw);background:#080808;color:#d9dad6;font:14px "Geist Mono","JetBrains Mono",Consolas,monospace;overflow:hidden;height:100vh}.print{position:fixed;color:#8f918c;opacity:.62;font-size:12px;letter-spacing:.09em;filter:blur(.35px)}
+#c,#ink{position:fixed;left:0;top:0}
+.side{position:fixed;left:0;top:0;height:var(--h,100vh);width:260px;background:#080808d9;border-right:1px solid #ffffff1c;padding:14px 16px}
+.row{display:flex;align-items:center;gap:11px;height:32px;margin:0 -8px;padding:0 8px;color:#a3a5a0}.row b{margin-left:auto;font-weight:400;color:#70726d}
+.row i{width:9px;height:9px;border-radius:2px}.row canvas{margin-left:0}.s{margin:12px 0 2px;color:#c9cac6}.foot{position:absolute;left:16px;right:16px;bottom:26px}.on{background:#ffffff17;color:#fff}.h{color:#7f817c;margin:22px 0 6px;display:flex;justify-content:space-between}.w{color:var(--a)}
+.tabs{position:fixed;left:260px;right:0;top:0;height:44px;background:#080808cc;border-bottom:1px solid #ffffff1c;display:flex}
+.tab{display:flex;gap:11px;align-items:center;padding:0 18px;border-right:1px solid #ffffff1c;color:#fff;background:#ffffff14}.tab.off{background:none;color:#8a8c87}
+
+pre{position:fixed;left:284px;top:76px;margin:0;font:15px/22px "Geist Mono","JetBrains Mono",Consolas,monospace;color:#e4e5e1}
+.g{background:linear-gradient(90deg,#17301fe6,#17301f66)}.r{background:linear-gradient(90deg,#3a1a18e6,#3a1a1866)}.m{color:#8d8f8a}.cur{background:var(--a)}
+#e{position:fixed;left:300px;top:500px;color:red;font-size:13px}canvas.i{image-rendering:pixelated}
+</style><body><canvas id=c></canvas><canvas id=ink></canvas>
+<div class=side><img id=mark src="@MARK@" width=233 height=41><div class=h>Spaces</div><div class="row "><i style="background:#b9ad84"></i>relay</div><div class="row "><i style="background:#7f99a3"></i>warden</div><div class="row "><i style="background:#a18f9c"></i>scout</div><div class="row on"><i style="background:#93a894"></i>atlas</div><div class="row "><i style="background:#b5674c"></i>forge</div><div class=foot><div class=h>Agents<span>5</span></div><div class="s w">Needs you</div><div class="row ">warden<b>1m</b><canvas class=i data-l=.95 data-w=1></canvas></div><div class=s>Done</div><div class="row ">forge<b>1m</b><canvas class=i data-l=1.1></canvas></div><div class=s>Working</div><div class="row on">atlas<b>1m</b><canvas class=i data-l=work></canvas></div><div class="row ">scout<b>2m</b><canvas class=i data-l=work></canvas></div><div class="row ">relay<b>4m</b><canvas class=i data-l=work></canvas></div></div></div>
+<div class=tabs><div class=tab><canvas class=i data-l=work></canvas>atlas</div><div class="tab off"><canvas class=i data-l=.12></canvas>scout</div></div>
+<pre>&gt; make the queue drain before shutdown
+
+* Read src/queue.rs (214 lines)
+
+* The worker stops at the signal and leaves what is queued.
+  It should stop taking new work, finish the rest, then exit.
+
+<span class=r>  88 -      if stop.is_set() { break }                      </span>
+<span class=g>  88 +      if stop.is_set() &amp;&amp; queue.is_empty() { break }  </span>
+
+* Bash(cargo test queue)
+<span class=m>  test result: ok. 12 passed; 0 failed</span>
+
+Done: the queue now drains on shutdown.
+
+&gt; <span class=cur> </span></pre><div id=e></div>
+<script>
+// keys 1..5 pick a scene, 0 lets them take turns, H hides the interface
+const q=Object.fromEntries(new URLSearchParams(location.hash.slice(1))),A=(q.accent||'226,108,58').split(',').map(Number)
+document.body.style.setProperty('--a',`rgb(${A})`)
+if(q.h){document.body.style.setProperty('--h',q.h+'px');document.body.style.height=q.h+'px'}
+const HOLD=+(q.hold||22),TAKES=5,g=c.getContext('webgl2',{preserveDrawingBuffer:true,alpha:false}),p=g.createProgram()
+const add=(k,t)=>{const x=g.createShader(k);g.shaderSource(x,t);g.compileShader(x);if(!g.getShaderParameter(x,g.COMPILE_STATUS))e.textContent+=g.getShaderInfoLog(x);g.attachShader(p,x)}
+add(g.VERTEX_SHADER,`#version 300 es
+void main(){vec2 q=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(q*2.-1.,0,1);}`)
+add(g.FRAGMENT_SHADER,`#version 300 es
+precision highp float;precision highp int;out vec4 o;uniform vec4 lat[96];uniform vec2 size;
+#define sat(x) clamp(x,0.,1.)
+@SHADER@
+void main(){o=rst_scene(vec2(gl_FragCoord.x,size.y-gl_FragCoord.y),size);}`)
+g.linkProgram(p);g.useProgram(p)
+const U=n=>g.getUniformLocation(p,n)
+let from=+(q.from??q.scene??0),now=+(q.scene??0),since=-99,auto=q.scene===undefined,seed=0
+const go=(n,t)=>{if(n===now)return;from=now;now=n;since=t;seed=(seed+1)%50}
+onkeydown=x=>{const t=performance.now()/1e3;if(x.key>='1'&&x.key<='5'){auto=false;go(x.key-1,t)}if(x.key==='0'){auto=true;since=t-TAKES}if(x.key==='h'||x.key==='H'||x.key==='р')document.querySelectorAll('.side,.tabs,.calm,pre').forEach(n=>n.hidden=!n.hidden)}
+const B=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5]
+function icons(t){document.querySelectorAll('canvas.i').forEach((n,k)=>{const s=4,x=n.getContext('2d');if(n.width!==16)n.width=n.height=16;x.clearRect(0,0,16,16)
+const l=n.dataset.l==='work'?.5+.38*Math.sin(t*1.6+k):+n.dataset.l
+for(let i=0;i<16;i++){const a=Math.max(0,Math.min(1,(l-B[i]/16)*9));x.fillStyle=n.dataset.w?`rgba(${A},${.14+.86*a})`:`rgba(232,233,229,${.12+.88*a})`;x.fillRect(i%4*s,(i>>2)*s,3,3)}})}
+// Walkers: each beat a step to a random side of eight, never straight back and
+// never out of the window. The steps they made are kept, so any time can be asked.
+const WAYS=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]],BEAT=1.5,FIRST=200
+let walks=[],area='',x0,x1,y0,y1;const lights=[]
+function walkers(w,h,n){if(area!==w+'x'+h||n<FIRST){area=w+'x'+h
+x0=(300-w/2)/28,x1=w/56-3,y0=(100-h/2)/28,y1=h/56-3
+walks=[3,2,2,2,2,2].map((far,i)=>{let a=(+(q.dice||0)||Math.random()*1e6)+i*77.7;const dice=()=>{a+=.6180339;const v=Math.sin(a*127.1)*43758.5453;return v-Math.floor(v)}
+return{far,dice,there:i<4?1:0,x0,x1,y0,y1,last:-1,at:[[Math.round(x0+(x1-x0)*(.35+.6*dice())),Math.round(y0+(y1-y0)*(.3+.65*dice()))]]}})}
+const rows=[]
+for(const k of walks){while(k.at.length<n-FIRST+2){const p=k.at.at(-1),ok=[0,1,2,3,4,5,6,7].filter(v=>{const X=p[0]+WAYS[v][0]*k.far,Y=p[1]+WAYS[v][1]*k.far;return(k.last<0||v!==(k.last+4)%8)&&X>=k.x0&&X<=k.x1&&Y>=k.y0&&Y<=k.y1})
+if(!ok.length){k.last=-1;k.at.push([...p]);continue}
+k.last=ok[Math.floor(k.dice()*ok.length)];k.at.push([p[0]+WAYS[k.last][0]*k.far,p[1]+WAYS[k.last][1]*k.far])}
+const g=n-FIRST;rows.push(...k.at[Math.max(0,g-1)],...k.at[g],...k.at[g+1],k.there,0)}
+for(let i=0;i<8;i++){const c=lights[i]??={at:[0,0],until:-1};if(c.until<=n-FIRST&&i<3){c.at=[Math.round(x0/2+(x1-x0)/2*Math.random()),Math.round(y0/2+(y1-y0)/2*Math.random())];c.from=n-FIRST;c.until=n-FIRST+4}
+rows.push(...c.at,(c.from??0)-(n-FIRST),c.until-(n-FIRST))}
+return rows}
+const NAMES=['FOLDS','BLOCKS','CELLS','PLATES','NEEDLES']
+function print(w,h,t){const n=document.getElementById('ink');if(n.width!==w||n.height!==h){n.width=w;n.height=h}const x=n.getContext('2d');x.clearRect(0,0,w,h)
+const L=290,R=w-28,T=72,D=h-30;x.strokeStyle=x.fillStyle='rgba(190,192,186,.42)';x.lineWidth=1
+for(const [X,Y,a,b] of [[R,T,-1,1],[L,D-26,1,-1],[R,D-26,-1,-1]]){x.beginPath();x.moveTo(X+a*22+.5,Y+.5);x.lineTo(X+.5,Y+.5);x.lineTo(X+.5,Y+b*22+.5);x.stroke()}
+for(let X=L,i=0;X<=R;X+=8,i++)x.fillRect(X,D-(i%7?4:9),1,i%7?4:9)
+x.font='12px "Geist Mono","JetBrains Mono",Consolas,monospace';x.textAlign='right'
+const pad=(s,X,Y)=>{const m=x.measureText(s).width;x.fillStyle='rgba(8,8,8,.78)';x.fillRect(X-m-6,Y-13,m+12,18);x.fillStyle='rgba(206,208,202,.62)';x.fillText(s,X,Y)}
+pad(`${NAMES[now]}  0${now+1} / 05`,R-14,T+26);pad('CPU 45   MEM 60   HERD 3 / 5',R-14,D-40)
+x.fillStyle=`rgba(${A},.85)`;x.fillRect(L+Math.round((R-L)*.45/8)*8-1,D-13,3,13)}
+function draw(ms){const t=q.t!==undefined?+q.t:ms/1e3,w=+(q.w||innerWidth),h=+(q.h||innerHeight)
+if(c.width!==w||c.height!==h){c.width=w;c.height=h;g.viewport(0,0,w,h)}
+if(q.t===undefined&&auto&&t-since>HOLD+TAKES)go((now+1)%5,t)
+const k=q.change!==undefined?+q.change:Math.min(1,(t-since)/TAKES),L=(q.ink||'.11,.135,.18').split(',').map(Number)
+const step=Math.floor((t+300)/BEAT);g.uniform2f(U('size'),w,h);g.uniform4fv(U('lat'),[t+300,+(q.stride||4),+(q.cell||8),5,from,now,k,seed,...L,0,...A.map(v=>v/255),8,0,0,.6,step,...walkers(w,h,step)])
+g.drawArrays(g.TRIANGLES,0,3);icons(t);print(w,h,t);if(q.t===undefined)requestAnimationFrame(draw)}
+requestAnimationFrame(draw)
+</script>

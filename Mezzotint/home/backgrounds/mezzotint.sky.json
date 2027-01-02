@@ -1,0 +1,19 @@
+{
+  "size": [2217, 1533],
+  "frame": 33,
+  "glass": { "blur": 4, "clear": 4, "every": 20, "takes": 7, "grain": [4, 5] },
+  "raster": {
+    "cell": 8,
+    "ink": [0.11, 0.135, 0.18],
+    "plate": 0.86,
+    "screen": 0.12,
+    "accent": "#e26c3a",
+    "order": ["folds", "blocks", "cells", "plates", "needles"],
+    "hold": 60,
+    "change": 5,
+    "stride": 4,
+    "sway": 14,
+    "font": "Geist Mono",
+    "print": 1.0
+  }
+}

@@ -35,7 +35,7 @@ Read again when the file changes, in `home/backgrounds/weft.sky.json`:
 
 - `weft`: `row` (px between profiles), `ink` (the lines at the left, middle and right), `grid`, `points`, `print`, `hold` and `change` (seconds a figure stays and takes to become the next), `sway`, `plate`, and the colors.
 - `bloom`: `strength`, `reach` (px), `above` (how bright a thing must be to glow); `tube` gives a soft round glow and a streak in the color of what shines.
-- `calm`: how the survey is dimmed under text.
+- `calm`: how the survey is dimmed under text: `light` is how much of it stays, `soft` (px) how wide and how soft the edge is.
 
 How often it is drawn is in Settings, Look, Frame rate (`fps` in `settings.json`), for every mod on the patched build. More frames take more of the processor.
 

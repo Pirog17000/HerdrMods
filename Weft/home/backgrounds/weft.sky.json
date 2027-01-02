@@ -19,5 +19,5 @@
   },
   "bloom": { "strength": 0.9, "reach": 90, "above": 0.16, "tube": true },
   "glass": { "blur": 2, "clear": 2, "every": 46, "takes": 14, "grain": [1.5, 2.2] },
-  "calm": { "blur": 1.2, "light": 0.62, "cap": 0.36, "reach": 0.15 }
+  "calm": { "blur": 1.2, "light": 0.62, "cap": 0.36, "soft": 20 }
 }
